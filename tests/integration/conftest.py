@@ -36,11 +36,16 @@ def run_tomoe(*args, timeout=90):
     calling internal functions, so this is a true end-to-end check.
     """
     cmd = [sys.executable, str(TOMOE), *[str(a) for a in args]]
+    # Tomoe emits UTF-8 on every platform (it reconfigures its own streams), so
+    # decode its output as UTF-8 here rather than letting subprocess fall back to
+    # the locale codepage -- on Windows cp1252 would mis-decode the status glyphs
+    # and leave stdout as None.
     return subprocess.run(
         cmd,
         cwd=str(REPO_ROOT),
         capture_output=True,
-        text=True,
+        encoding="utf-8",
+        errors="replace",
         timeout=timeout,
     )
 
