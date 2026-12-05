@@ -89,9 +89,10 @@ jobs:
           Add-WindowsCapability -Online -Name OpenSSH.Server~~~~0.0.1.0
           Set-Service -Name sshd -StartupType Automatic
           Start-Service sshd
-          $pw = "Tomoe-IT-Pass123!"
-          net user tomoeit $pw /add
-          net localgroup Administrators tomoeit /add
+          $pw = "Tomoe-IT-Pw9!"
+          $sec = ConvertTo-SecureString $pw -AsPlainText -Force
+          New-LocalUser -Name tomoeit -Password $sec -AccountNeverExpires -PasswordNeverExpires | Out-Null
+          Add-LocalGroupMember -Group Administrators -Member tomoeit
           "TOMOE_IT_SSH_PASSWORD=$pw" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
       - name: Run SSH integration tests (password auth, --os windows)
         env:
@@ -121,9 +122,10 @@ jobs:
           Enable-PSRemoting -Force -SkipNetworkProfileCheck
           # Allow local accounts full remote admin rights (UAC remote restriction).
           Set-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System' -Name LocalAccountTokenFilterPolicy -Value 1 -Type DWord -Force
-          $pw = "Tomoe-IT-Pass123!"
-          net user tomoeit $pw /add
-          net localgroup Administrators tomoeit /add
+          $pw = "Tomoe-IT-Pw9!"
+          $sec = ConvertTo-SecureString $pw -AsPlainText -Force
+          New-LocalUser -Name tomoeit -Password $sec -AccountNeverExpires -PasswordNeverExpires | Out-Null
+          Add-LocalGroupMember -Group Administrators -Member tomoeit
           "TOMOE_IT_WINRM_PASSWORD=$pw" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
       - name: Run WinRM integration tests
         env:
@@ -156,9 +158,10 @@ jobs:
           Set-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System' -Name LocalAccountTokenFilterPolicy -Value 1 -Type DWord -Force
           Set-Service -Name LanmanServer -StartupType Automatic
           Start-Service LanmanServer
-          $pw = "Tomoe-IT-Pass123!"
-          net user tomoeit $pw /add
-          net localgroup Administrators tomoeit /add
+          $pw = "Tomoe-IT-Pw9!"
+          $sec = ConvertTo-SecureString $pw -AsPlainText -Force
+          New-LocalUser -Name tomoeit -Password $sec -AccountNeverExpires -PasswordNeverExpires | Out-Null
+          Add-LocalGroupMember -Group Administrators -Member tomoeit
           "TOMOE_IT_SMB_PASSWORD=$pw" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
       - name: Run SMB integration tests
         env:
