@@ -1,0 +1,168 @@
+name: tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # Layer 1 + 2: pure logic and cross-platform path construction.
+  # Runs on both OSes so the path helpers are proven to produce identical
+  # results regardless of the operator's OS.
+  # ---------------------------------------------------------------------------
+  unit:
+    name: unit (${{ matrix.os }}, py${{ matrix.python }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python: ["3.10", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[test]"
+      - name: Run unit + path tests
+        run: pytest -m "not integration" -v
+
+  # ---------------------------------------------------------------------------
+  # Layer 3: real SSH loopback on Linux (key-based auth).
+  # ---------------------------------------------------------------------------
+  ssh-linux:
+    name: ssh loopback (ubuntu)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[test]"
+      - name: Set up sshd + key auth
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y openssh-server
+          sudo service ssh start || sudo systemctl start ssh
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          ssh-keygen -t ed25519 -N "" -f ~/.ssh/id_ed25519
+          cat ~/.ssh/id_ed25519.pub >> ~/.ssh/authorized_keys
+          chmod 600 ~/.ssh/authorized_keys
+          ssh-keyscan -H 127.0.0.1 >> ~/.ssh/known_hosts 2>/dev/null || true
+          echo "TOMOE_IT_SSH_USER=$USER" >> "$GITHUB_ENV"
+      - name: Run SSH integration tests (key auth, --os linux)
+        env:
+          TOMOE_IT_SSH_HOST: 127.0.0.1
+          TOMOE_IT_SSH_OS: linux
+        run: pytest -m integration tests/integration/test_ssh_integration.py -v
+
+  # ---------------------------------------------------------------------------
+  # Layer 3: real SSH loopback on Windows (password auth, --os windows).
+  # ---------------------------------------------------------------------------
+  ssh-windows:
+    name: ssh loopback (windows)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[test]"
+      - name: Set up OpenSSH Server + throwaway admin user
+        shell: powershell
+        run: |
+          Add-WindowsCapability -Online -Name OpenSSH.Server~~~~0.0.1.0
+          Set-Service -Name sshd -StartupType Automatic
+          Start-Service sshd
+          $pw = "Tomoe-IT-Pass123!"
+          net user tomoeit $pw /add
+          net localgroup Administrators tomoeit /add
+          "TOMOE_IT_SSH_PASSWORD=$pw" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - name: Run SSH integration tests (password auth, --os windows)
+        env:
+          TOMOE_IT_SSH_HOST: 127.0.0.1
+          TOMOE_IT_SSH_USER: tomoeit
+          TOMOE_IT_SSH_OS: windows
+        run: pytest -m integration tests/integration/test_ssh_integration.py -v
+
+  # ---------------------------------------------------------------------------
+  # Layer 3: real WinRM loopback on Windows.
+  # ---------------------------------------------------------------------------
+  winrm-windows:
+    name: winrm loopback (windows)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[test]"
+      - name: Enable PSRemoting + throwaway admin user
+        shell: powershell
+        run: |
+          Enable-PSRemoting -Force -SkipNetworkProfileCheck
+          # Allow local accounts full remote admin rights (UAC remote restriction).
+          Set-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System' -Name LocalAccountTokenFilterPolicy -Value 1 -Type DWord -Force
+          $pw = "Tomoe-IT-Pass123!"
+          net user tomoeit $pw /add
+          net localgroup Administrators tomoeit /add
+          "TOMOE_IT_WINRM_PASSWORD=$pw" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - name: Run WinRM integration tests
+        env:
+          TOMOE_IT_WINRM_HOST: 127.0.0.1
+          TOMOE_IT_WINRM_USER: tomoeit
+        run: pytest -m integration tests/integration/test_winrm_integration.py -v
+
+  # ---------------------------------------------------------------------------
+  # Layer 3: real SMB/PsExec loopback on Windows.
+  # PsExec service-install over loopback is the flakiest piece in CI, so this
+  # job is informational (continue-on-error) and its command tests xfail on SCM
+  # hiccups. Promote to required once it proves stable.
+  # ---------------------------------------------------------------------------
+  smb-windows:
+    name: smb loopback (windows, informational)
+    runs-on: windows-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[test]"
+      - name: Enable admin shares + throwaway admin user
+        shell: powershell
+        run: |
+          Set-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System' -Name LocalAccountTokenFilterPolicy -Value 1 -Type DWord -Force
+          Set-Service -Name LanmanServer -StartupType Automatic
+          Start-Service LanmanServer
+          $pw = "Tomoe-IT-Pass123!"
+          net user tomoeit $pw /add
+          net localgroup Administrators tomoeit /add
+          "TOMOE_IT_SMB_PASSWORD=$pw" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - name: Run SMB integration tests
+        env:
+          TOMOE_IT_SMB_HOST: 127.0.0.1
+          TOMOE_IT_SMB_USER: tomoeit
+          TOMOE_IT_SMB_TMP: C:\Windows\Temp
+        run: pytest -m integration tests/integration/test_smb_integration.py -v

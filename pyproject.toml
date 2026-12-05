@@ -14,9 +14,22 @@ dependencies = [
 [project.scripts]
 tomoe = "tomoe:main"
 
+[project.optional-dependencies]
+test = [
+    "pytest>=7.0",
+    "pytest-timeout>=2.1",
+]
+
 [build-system]
 requires = ["setuptools>=61"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools]
-py-modules = ["tomoe", "wsman", "smb", "ssh"]
+py-modules = ["tomoe", "wsman", "smb", "ssh", "paths"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+    "integration: tests that need a live loopback server (ssh/winrm/smb)",
+]
+timeout = 120
