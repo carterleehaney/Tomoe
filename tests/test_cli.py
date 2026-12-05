@@ -1,7 +1,14 @@
 """Layer 1 -- argument parsing and main() validation. Runner-OS independent."""
+import os
+import subprocess
+import sys
+from pathlib import Path
+
 import pytest
 
 import tomoe
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
 def parse(argv):
@@ -107,3 +114,26 @@ class TestMainValidation:
         f.write_text("10.0.0.1\n10.0.0.2\n")
         exc = self._run(["winrm", str(f), "-u", "a", "-p", "b", "-i"], monkeypatch)
         assert exc.code != 0
+
+
+class TestUnicodeOutput:
+    """Regression: the ✓/✗ status glyphs must survive even when the process
+    locale can't encode them (the Windows cp1252-on-redirect crash). Reproduced
+    on any OS by forcing PYTHONIOENCODING=cp1252 around a results print."""
+
+    def test_results_print_does_not_crash_under_cp1252(self):
+        code = (
+            "import tomoe\n"
+            "from rich.console import Console\n"
+            "tomoe._force_utf8_output()\n"
+            "r = tomoe.HostResult(host='h', success=True, username='u', "
+            "message='ok', output='hi')\n"
+            "tomoe.print_results([r], Console())\n"
+        )
+        env = {**os.environ, "PYTHONIOENCODING": "cp1252"}
+        proc = subprocess.run(
+            [sys.executable, "-c", code],
+            capture_output=True, text=True, env=env, cwd=str(REPO_ROOT),
+        )
+        assert proc.returncode == 0, proc.stderr
+        assert "UnicodeEncodeError" not in proc.stderr
