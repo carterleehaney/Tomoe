@@ -13,6 +13,8 @@ from smbclient.path import exists as smb_exists, isfile as smb_isfile, isdir as 
 import smbclient.shutil as smb_shutil
 import warnings
 
+import paths
+
 # Suppress cryptography deprecation warnings from dependencies
 warnings.filterwarnings("ignore", category=DeprecationWarning, module=".*crypto.*")
 warnings.filterwarnings("ignore", message=".*ARC4.*")
@@ -547,21 +549,12 @@ def run_smb_copy(target_ip, username, password, domain="", source="", dest="", v
     if not os.path.exists(source):
         raise FileNotFoundError(f"Source not found: {source}")
     
-    # Parse destination as a local Windows path (e.g., "C:\Windows\Temp\file.exe")
-    # Convert to SMB path using C$ share
-    dest_normalized = dest.replace('/', '\\')
-    
-    # Remove leading backslashes if present
-    dest_normalized = dest_normalized.lstrip('\\')
-    
-    # Expect format like "C:\path\to\file" - extract drive letter and path
-    if len(dest_normalized) < 3 or dest_normalized[1] != ':':
+    # Parse destination as a remote Windows path (e.g., "C:\Windows\Temp\file.exe")
+    # into the admin share (C$) and the path relative to it. Uses the shared
+    # Windows-aware parser so behavior is identical on Windows and Linux hosts.
+    share, remote_base_path = paths.parse_windows_admin_dest(dest)
+    if share is None:
         raise ValueError(f"Invalid destination format. Expected Windows path like 'C:\\path\\to\\file', got: {dest}")
-    
-    # Use admin share corresponding to the drive letter (e.g., C$, D$, etc.)
-    share = f"{dest_normalized[0]}$"
-    # Remove "C:\" prefix to get the path relative to the share
-    remote_base_path = dest_normalized[3:] if len(dest_normalized) > 3 else ""
     
     if verbose:
         print(f"[*] Share: {share}, Remote base path: {remote_base_path}")
@@ -697,15 +690,9 @@ def run_smb_download(target_ip, username, password, domain="", source="", dest="
     
     # Parse source as a remote Windows path (e.g., "C:\Windows\Temp\file.exe")
     # Convert to SMB path using C$ share
-    source_normalized = source.replace('/', '\\')
-    source_normalized = source_normalized.lstrip('\\')
-    
-    if len(source_normalized) < 3 or source_normalized[1] != ':':
+    share, remote_base_path = paths.parse_windows_admin_dest(source)
+    if share is None:
         raise ValueError(f"Invalid source format. Expected Windows path like 'C:\\path\\to\\file', got: {source}")
-    
-    # Use admin share corresponding to the drive letter (e.g., C$, D$, etc.)
-    share = f"{source_normalized[0]}$"
-    remote_base_path = source_normalized[3:] if len(source_normalized) > 3 else ""
     
     if verbose:
         logging.info(f"Share: {share}, Remote base path: {remote_base_path}")
@@ -730,9 +717,11 @@ def run_smb_download(target_ip, username, password, domain="", source="", dest="
             if status_callback:
                 status_callback("Downloading 1 file...")
             
-            # If dest is an existing directory, append the source filename
+            # If dest is an existing directory, append the source filename.
+            # remote_base_path is a *remote Windows* path, so split it with the
+            # Windows-aware helper -- os.path.basename would mangle it on Linux.
             if os.path.isdir(dest):
-                dest = os.path.join(dest, os.path.basename(remote_base_path))
+                dest = os.path.join(dest, paths.remote_basename(remote_base_path, paths.WINDOWS))
             
             # Ensure local destination directory exists
             dest_dir = os.path.dirname(dest)
@@ -754,7 +743,7 @@ def run_smb_download(target_ip, username, password, domain="", source="", dest="
             if verbose:
                 logging.info(f"File downloaded successfully: {file_size} bytes")
             
-            return f"Downloaded {os.path.basename(remote_base_path)} ({file_size} bytes) from \\\\{server}\\{share}\\{remote_base_path}"
+            return f"Downloaded {paths.remote_basename(remote_base_path, paths.WINDOWS)} ({file_size} bytes) from \\\\{server}\\{share}\\{remote_base_path}"
         
         else:
             # Directory download - recursive

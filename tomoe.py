@@ -3,6 +3,7 @@ import ipaddress
 import logging
 import os
 import queue
+import sys
 import time
 from collections import deque
 from os.path import isfile, isdir, exists
@@ -879,7 +880,26 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _force_utf8_output():
+    """Make stdout/stderr encode Unicode regardless of platform locale.
+
+    Tomoe prints status glyphs (✓/✗) via Rich. On Windows the default console
+    codepage is cp1252, which cannot encode those characters, so when stdout is
+    redirected to a pipe or file Rich raises UnicodeEncodeError and the whole
+    run exits non-zero even though the remote operation succeeded. Reconfiguring
+    to UTF-8 (with errors="replace" as a last-resort guard) makes output behave
+    the same on Windows and POSIX. Must run before any Rich Console is created.
+    """
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError):
+            # Not a reconfigurable text stream (e.g. already wrapped/captured).
+            pass
+
+
 def main():
+    _force_utf8_output()
     parser = build_parser()
     args = parser.parse_args()
 

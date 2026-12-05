@@ -4,6 +4,8 @@ import random
 import string
 import paramiko
 
+import paths
+
 
 class SSHAuthenticationError(Exception):
     """Raised when SSH authentication fails due to invalid credentials."""
@@ -392,11 +394,9 @@ def run_ssh_download(target_ip, username, password, domain="", source="", dest="
                     status_callback("Downloading 0/1 files...")
                 
                 # If dest is an existing directory, append the source filename.
+                # source is a *remote* path, so split it with the target-OS helper.
                 if os.path.isdir(dest):
-                    if is_linux:
-                        filename = source.rsplit('/', 1)[-1]
-                    else:
-                        filename = source.rsplit('\\', 1)[-1]
+                    filename = paths.remote_basename(source, target_os)
                     dest = os.path.join(dest, filename)
                 
                 # Ensure local destination directory exists.
@@ -417,11 +417,8 @@ def run_ssh_download(target_ip, username, password, domain="", source="", dest="
                 if verbose:
                     print(f"[+] File downloaded successfully: {file_size} bytes")
                 
-                if is_linux:
-                    filename = source.rsplit('/', 1)[-1]
-                else:
-                    filename = source.rsplit('\\', 1)[-1]
-                
+                filename = paths.remote_basename(source, target_os)
+
                 return f"Downloaded {filename} ({file_size} bytes) from {target_ip}:{source}"
             
             else:
@@ -436,15 +433,6 @@ def run_ssh_download(target_ip, username, password, domain="", source="", dest="
                 os.makedirs(dest, exist_ok=True)
                 
                 source_stripped = source.rstrip(sep)
-                
-                def _strip_windows_drive(rel_path, path_sep):
-                    """Strip leading Windows drive (e.g. C:) from relative path so we don't create a literal 'C:' directory locally."""
-                    if not rel_path or not path_sep:
-                        return rel_path
-                    # Match single letter + colon at start (e.g. C: or C:\ or C:/)
-                    if len(rel_path) >= 2 and rel_path[0].isalpha() and rel_path[1] == ':':
-                        rel_path = rel_path[2:].lstrip(path_sep)
-                    return rel_path
 
                 for remote_root, dirs, files in _sftp_walk(sftp, source_stripped, sep):
                     # Calculate relative path from source.
@@ -454,7 +442,7 @@ def run_ssh_download(target_ip, username, password, domain="", source="", dest="
                         rel_path = remote_root[len(source_stripped):].lstrip(sep)
                     # For Windows remotes, don't create a literal "C:" directory locally.
                     if not is_linux:
-                        rel_path = _strip_windows_drive(rel_path, sep)
+                        rel_path = paths.strip_windows_drive(rel_path, sep)
                     # Avoid leading slash so join() doesn't produce an absolute path (e.g. server uses C:/).
                     rel_path = rel_path.lstrip(sep).lstrip("/")
                     

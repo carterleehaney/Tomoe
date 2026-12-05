@@ -5,6 +5,8 @@ from pypsrp.powershell import PowerShell, RunspacePool
 from pypsrp.wsman import WSMan
 from pypsrp.client import Client
 
+import paths
+
 # Importing readline enables arrow-key line editing and history for input().
 # Not available on stock Windows Python; harmless to skip there.
 try:
@@ -737,9 +739,11 @@ def run_winrm_download(target_ip, username, password, domain="", source="", dest
             if status_callback:
                 status_callback("Downloading 0/1 files...")
             
-            # If dest is an existing directory, append the source filename
+            # If dest is an existing directory, append the source filename.
+            # source_normalized is a remote Windows path; split it Windows-aware
+            # so os.path.basename doesn't return the whole string on Linux.
             if os.path.isdir(dest):
-                dest = os.path.join(dest, os.path.basename(source_normalized))
+                dest = os.path.join(dest, paths.remote_basename(source_normalized, paths.WINDOWS))
             
             # Ensure local destination directory exists
             dest_dir = os.path.dirname(dest)
@@ -770,7 +774,7 @@ def run_winrm_download(target_ip, username, password, domain="", source="", dest
             if verbose:
                 print(f"[+] File downloaded successfully: {file_size} bytes")
             
-            return f"Downloaded {os.path.basename(source_normalized)} ({file_size} bytes) from {target_ip}:{source_normalized}"
+            return f"Downloaded {paths.remote_basename(source_normalized, paths.WINDOWS)} ({file_size} bytes) from {target_ip}:{source_normalized}"
         
         else:
             # Directory download - recursive
