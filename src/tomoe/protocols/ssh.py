@@ -26,7 +26,7 @@ POLL_INTERVAL = 0.05
 
 class SSHSession(Session):
     name = "ssh"
-    port = 22
+    default_port = 22
 
     _client: paramiko.SSHClient | None = None
     _sftp_client: paramiko.SFTPClient | None = None

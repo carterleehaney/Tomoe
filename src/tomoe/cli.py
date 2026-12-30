@@ -23,6 +23,13 @@ def positive_int(value: str) -> int:
     return number
 
 
+def port_number(value: str) -> int:
+    number = int(value)
+    if not 1 <= number <= 65535:
+        raise argparse.ArgumentTypeError("must be between 1 and 65535")
+    return number
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Build the top-level parser with one subparser per protocol.
 
@@ -62,6 +69,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     shared.add_argument("-o", "--output", metavar="DIR", help="output directory to create for per-host result files")
     shared.add_argument("--json", action="store_true", help="print results as JSON on stdout and progress on stderr")
+    shared.add_argument(
+        "--port", type=port_number, help="port to connect to (default: 445 smb, 22 ssh, 5985 winrm, 5986 winrm --ssl)"
+    )
 
     epilog = (
         "Common options (accepted by every protocol):\n"
@@ -77,6 +87,7 @@ def build_parser() -> argparse.ArgumentParser:
         "  -t THREADS          maximum concurrent threads (default: 10)\n"
         "  -o DIR              per-host output directory\n"
         "  --json              results as JSON on stdout, progress on stderr\n"
+        "  --port PORT         connect to a non-standard port\n"
         "  -v                  verbose status messages\n"
         "  --show-failures     show failed hosts in compact-mode log\n"
         "\n"
@@ -114,6 +125,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="disable SMB encryption (encryption is enabled by default)",
     )
     smb_parser.set_defaults(sudo=False, sudo_password=None, target_os="windows", interactive=False)
+    smb_parser.set_defaults(ssl=False, ca_cert=None, insecure=False, target_os="windows", interactive=False)
 
     winrm_parser = subparsers.add_parser("winrm", parents=[shared], help="WinRM remote execution (PowerShell)")
     winrm_parser.add_argument(
@@ -126,6 +138,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="drop into an interactive PowerShell session on the remote host (single host only)",
     )
     winrm_parser.set_defaults(sudo=False, sudo_password=None, target_os="windows", shell="powershell", encrypt=True)
+    winrm_parser.add_argument("--ssl", action="store_true", help="connect over HTTPS")
+    trust = winrm_parser.add_mutually_exclusive_group()
+    trust.add_argument("--ca-cert", metavar="FILE", help="trust certificates signed by this CA (PEM), with --ssl")
+    trust.add_argument("--insecure", action="store_true", help="do not verify the certificate, with --ssl")
+    winrm_parser.set_defaults(target_os="windows", shell="powershell", encrypt=True)
 
     ssh_parser = subparsers.add_parser("ssh", parents=[shared], help="SSH remote execution (Windows or Linux targets)")
     ssh_parser.add_argument(
@@ -150,6 +167,9 @@ def build_parser() -> argparse.ArgumentParser:
         help="password for sudo (default: the login password; with key auth, passwordless sudo is expected)",
     )
     ssh_parser.set_defaults(shell="powershell", encrypt=True, interactive=False)
+    ssh_parser.set_defaults(
+        ssl=False, ca_cert=None, insecure=False, shell="powershell", encrypt=True, interactive=False
+    )
 
     return parser
 
@@ -189,6 +209,23 @@ def parse_operation(parser: argparse.ArgumentParser, args: argparse.Namespace) -
     if args.script and not os.path.isfile(args.script):
         parser.error(f"local script not found: {args.script}")
     return Execute(command=args.command, script=args.script, args=args.args)
+
+
+def parse_options(parser: argparse.ArgumentParser, args: argparse.Namespace) -> Options:
+    if (args.ca_cert or args.insecure) and not args.ssl:
+        parser.error("--ca-cert and --insecure require --ssl")
+    if args.ca_cert and not os.path.isfile(args.ca_cert):
+        parser.error(f"CA certificate not found: {args.ca_cert}")
+    return Options(
+        target_os=args.target_os,
+        shell=args.shell,
+        encrypt=args.encrypt,
+        sudo=args.sudo,
+        sudo_password=args.sudo_password,
+        port=args.port,
+        ssl=args.ssl,
+        verify=args.ca_cert or not args.insecure,
+    )
 
 
 def read_required(parser: argparse.ArgumentParser, kind: str, value: str) -> list[str]:
@@ -234,6 +271,7 @@ def main() -> None:
     parser = build_parser()
     args = parser.parse_args()
     operation = parse_operation(parser, args)
+    options = parse_options(parser, args)
     logging.basicConfig(level=logging.INFO if args.verbose else logging.CRITICAL)
 
     try:
@@ -259,19 +297,13 @@ def main() -> None:
         # Imported on demand: loading readline can print to a redirected stdout.
         from tomoe.shell import run_interactive_shell
 
-        raise SystemExit(run_interactive_shell(hosts[0], credentials, console))
+        raise SystemExit(run_interactive_shell(hosts[0], credentials, options, console))
 
     job = Job(
         protocol=PROTOCOLS[args.protocol],
         credentials=credentials,
         operation=operation,
-        options=Options(
-            target_os=args.target_os,
-            shell=args.shell,
-            encrypt=args.encrypt,
-            sudo=args.sudo,
-            sudo_password=args.sudo_password,
-        ),
+        options=options,
     )
     view = ProgressView(hosts, console, show_failures=args.show_failures or args.verbose)
     results = run_hosts(hosts, job, view, max_workers=args.threads)

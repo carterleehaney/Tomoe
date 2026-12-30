@@ -1,4 +1,4 @@
-"""WinRM protocol: PowerShell Remoting over HTTP with NTLM, built on pypsrp."""
+"""WinRM protocol: PowerShell Remoting over HTTP(S) with NTLM, built on pypsrp."""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ from pypsrp.wsman import WSMan
 from spnego.exceptions import SpnegoError
 
 from tomoe.errors import AuthenticationError, ConnectionFailed
-from tomoe.models import Execute, Outcome
+from tomoe.models import Execute, Options, Outcome
 from tomoe.protocols.base import RemoteTree, Session
 from tomoe.targets import read_text
 
@@ -49,17 +49,23 @@ def stream_lines(ps: PowerShell) -> list[str]:
 
 class WinRMSession(Session):
     name = "winrm"
-    port = 5985
+    default_port = 5985
+    default_ssl_port = 5986
 
     _wsman: WSMan | None = None
     _pool: RunspacePool | None = None
+
+    @classmethod
+    def resolve_port(cls, options: Options) -> int:
+        return options.port or (cls.default_ssl_port if options.ssl else cls.default_port)
 
     def _transport(self) -> dict[str, Any]:
         return {
             "port": self.port,
             "username": self.credential.qualified,
             "password": self.credential.password,
-            "ssl": False,
+            "ssl": self.options.ssl,
+            "cert_validation": self.options.verify,
             "auth": "ntlm",
             "encryption": "auto",
             "connection_timeout": 30,
@@ -73,6 +79,12 @@ class WinRMSession(Session):
         pool = RunspacePool(self._wsman)
         try:
             pool.open()
+        except requests.exceptions.SSLError as exc:
+            if "CERTIFICATE_VERIFY_FAILED" not in str(exc):
+                raise ConnectionFailed(f"TLS failed on {self.host}:{self.port}: {exc}") from exc
+            raise ConnectionFailed(
+                f"The certificate of {self.host} is not trusted; use --ca-cert FILE, or --insecure to skip the check"
+            ) from exc
         except requests.RequestException as exc:
             raise ConnectionFailed(f"Connection failed to {self.host}: {exc}") from exc
         except Exception as exc:

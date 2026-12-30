@@ -33,6 +33,9 @@ class Options:
     encrypt: bool = True
     sudo: bool = False
     sudo_password: str | None = field(default=None, repr=False)
+    port: int | None = None  # None means the protocol's default
+    ssl: bool = False
+    verify: bool | str = True  # or the path of a CA bundle
 
 
 @dataclass(frozen=True)

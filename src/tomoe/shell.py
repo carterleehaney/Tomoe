@@ -11,7 +11,7 @@ from rich.console import Console
 from rich.markup import escape
 
 from tomoe.errors import AuthenticationError
-from tomoe.models import Credential
+from tomoe.models import Credential, Options
 from tomoe.protocols.winrm import WinRMSession, stream_lines
 from tomoe.runner import check_port
 
@@ -23,17 +23,17 @@ except ImportError:
 log = logging.getLogger(__name__)
 
 
-def run_interactive_shell(host: str, credentials: list[Credential], console: Console) -> int:
+def run_interactive_shell(host: str, credentials: list[Credential], options: Options, console: Console) -> int:
     """Open a shell with the first accepted credential and return an exit code.
 
     0 is a clean exit, 1 an error, 2 no accepted credential, 130 Ctrl-C.
     """
     try:
-        check_port(host, WinRMSession.port)
+        check_port(host, WinRMSession.resolve_port(options))
         for credential in credentials:
             console.print(f"[dim]Authenticating as {escape(credential.username)}@{escape(host)}...[/dim]")
             try:
-                with WinRMSession(host, credential) as session:
+                with WinRMSession(host, credential, options) as session:
                     Shell(session).run()
                 return 0
             except AuthenticationError:

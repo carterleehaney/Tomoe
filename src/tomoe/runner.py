@@ -47,7 +47,7 @@ def run_host(host: str, job: Job, update: StatusCallback, cancelled: Event) -> H
     update("trying", "-", "Starting...")
     username: str | None = None
     try:
-        check_port(host, job.protocol.port)
+        check_port(host, job.protocol.resolve_port(job.options))
         for credential in job.credentials:
             if cancelled.is_set():
                 raise Cancelled

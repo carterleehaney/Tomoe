@@ -91,6 +91,8 @@ Common options (accepted by every protocol):
   -t THREADS          maximum concurrent threads (default: 10)
   -o DIR              per-host output directory
   --json              results as JSON on stdout, progress on stderr
+
+  --port PORT         connect to a non-standard port
   -v                  verbose status messages
   --show-failures     show failed hosts in compact-mode log
 
@@ -123,6 +125,17 @@ tomoe winrm 192.168.56.10-25 -u admin -p password --command "whoami"
 - **WinRM** — Remote PowerShell; commands and scripts run in the context of the authenticated user. Use `-i` for an interactive session on a single host, with built-in `upload <local>` and `download <remote>` commands.
 - **SMB** — PsExec-style execution; commands and scripts run as `NT Authority\SYSTEM`. Supports `--shell powershell|cmd`. SMB encryption is required for commands and file transfers; use `--no-encrypt` for hosts that don't support it.
 - **SSH** — Remote shell and file transfer for Windows or Linux (`--os windows|linux`). Uses Paramiko; PowerShell on Windows, bash on Linux.
+
+#### Ports and WinRM over HTTPS
+
+Use `--port` when a service listens somewhere else, or to go through a tunnel. It applies to every target in the run.
+
+Use `--ssl` to reach WinRM over HTTPS (port 5986 by default). The certificate is verified. For an internal CA pass `--ca-cert FILE`; `--insecure` turns verification off, which lets anyone in the network path impersonate the host.
+
+```
+tomoe winrm hosts -u admin -p passwords --ssl --ca-cert corp-ca.pem -c "whoami"
+tomoe ssh 127.0.0.1 --port 2222 -u admin --os linux -c "uptime"
+```
 
 #### Command & Script Execution
 

@@ -13,9 +13,12 @@ A protocol that is listed but not configured fails instead of being skipped.
 
 import json
 import os
+import socket
 import subprocess
 import sys
+import threading
 import uuid
+from contextlib import contextmanager, suppress
 from types import SimpleNamespace
 
 import pytest
@@ -27,6 +30,33 @@ pytestmark = [
     pytest.mark.integration,
     pytest.mark.skipif(not PROTOCOLS, reason="TOMOE_IT_PROTOCOLS is not set"),
 ]
+
+
+DEFAULT_PORTS = {"smb": 445, "ssh": 22, "winrm": 5985}
+
+
+@contextmanager
+def forwarded(target_port):
+    """Forward a free local port to ``target_port``."""
+
+    def pump(source, sink):
+        with suppress(OSError):
+            while data := source.recv(65536):
+                sink.sendall(data)
+        with suppress(OSError):
+            sink.shutdown(socket.SHUT_WR)
+
+    def accept(listener):
+        with suppress(OSError):
+            while True:
+                client, _ = listener.accept()
+                server = socket.create_connection(("127.0.0.1", target_port))
+                for pair in ((client, server), (server, client)):
+                    threading.Thread(target=pump, args=pair, daemon=True).start()
+
+    with socket.create_server(("127.0.0.1", 0)) as listener:
+        threading.Thread(target=accept, args=(listener,), daemon=True).start()
+        yield listener.getsockname()[1]
 
 
 def tomoe(*args, status=0):
@@ -148,6 +178,16 @@ def test_single_file_round_trip(target, tmp_path):
     output = succeeds(*target.auth, "--download", remote, back)
     name = remote.replace("\\", "/").rpartition("/")[2]
     assert (back / name).read_text() == "content", output
+
+
+def test_custom_port(target, tmp_path):
+    """Reach the server through a forwarded port, as with an SSH tunnel."""
+    source = tmp_path / "file.txt"
+    source.write_text("content")
+    with forwarded(DEFAULT_PORTS[target.name]) as port:
+        succeeds(*target.auth, "--port", port, "--upload", source, target.temp + ".txt")
+        output = fails(*target.auth, "--port", port, "--download", target.temp + "-missing", tmp_path / "x")
+        assert "Remote path not found" in output
 
 
 def test_missing_remote_path_fails(target, tmp_path):
