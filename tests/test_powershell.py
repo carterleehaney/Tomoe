@@ -50,7 +50,7 @@ CLIXML = (
         ("#< CLIXML\nhello\n" + CLIXML.format(""), "hello\n"),
         (
             "plain\n#< CLIXML\nnative\n" + CLIXML.format('<S S="Error">a &lt; b_x000D__x000A_</S>'),
-            "x\ny\na < b\n",
+            "plain\nnative\na < b\n",
         ),
         ("#< CLIXML\n" + CLIXML.format('<S S="warning">careful</S>'), "WARNING: careful\n"),
         ("#< CLIXML\n<Objs broken</Objs>", "<Objs broken</Objs>"),
