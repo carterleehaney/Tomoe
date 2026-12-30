@@ -124,8 +124,15 @@ def build_parser() -> argparse.ArgumentParser:
         default=True,
         help="disable SMB encryption (encryption is enabled by default)",
     )
-    smb_parser.set_defaults(sudo=False, sudo_password=None, target_os="windows", interactive=False)
-    smb_parser.set_defaults(ssl=False, ca_cert=None, insecure=False, target_os="windows", interactive=False)
+    smb_parser.set_defaults(
+        sudo=False,
+        sudo_password=None,
+        ssl=False,
+        ca_cert=None,
+        insecure=False,
+        target_os="windows",
+        interactive=False,
+    )
 
     winrm_parser = subparsers.add_parser("winrm", parents=[shared], help="WinRM remote execution (PowerShell)")
     winrm_parser.add_argument(
@@ -137,12 +144,11 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="drop into an interactive PowerShell session on the remote host (single host only)",
     )
-    winrm_parser.set_defaults(sudo=False, sudo_password=None, target_os="windows", shell="powershell", encrypt=True)
     winrm_parser.add_argument("--ssl", action="store_true", help="connect over HTTPS")
     trust = winrm_parser.add_mutually_exclusive_group()
     trust.add_argument("--ca-cert", metavar="FILE", help="trust certificates signed by this CA (PEM), with --ssl")
     trust.add_argument("--insecure", action="store_true", help="do not verify the certificate, with --ssl")
-    winrm_parser.set_defaults(target_os="windows", shell="powershell", encrypt=True)
+    winrm_parser.set_defaults(sudo=False, sudo_password=None, target_os="windows", shell="powershell", encrypt=True)
 
     ssh_parser = subparsers.add_parser("ssh", parents=[shared], help="SSH remote execution (Windows or Linux targets)")
     ssh_parser.add_argument(
@@ -166,7 +172,6 @@ def build_parser() -> argparse.ArgumentParser:
         "--sudo-password",
         help="password for sudo (default: the login password; with key auth, passwordless sudo is expected)",
     )
-    ssh_parser.set_defaults(shell="powershell", encrypt=True, interactive=False)
     ssh_parser.set_defaults(
         ssl=False, ca_cert=None, insecure=False, shell="powershell", encrypt=True, interactive=False
     )

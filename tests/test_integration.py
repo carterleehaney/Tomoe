@@ -5,7 +5,9 @@
   TOMOE_IT_<PROTOCOL>_USER      required
   TOMOE_IT_<PROTOCOL>_PASSWORD  omit for SSH key auth
   TOMOE_IT_<PROTOCOL>_OS        ssh only: windows (default) or linux
-  TOMOE_IT_SUDO_PASSWORD        ssh only: sudo password of the login user
+  TOMOE_IT_SUDO_PASSWORD        ssh only: login and sudo password of the login user
+  TOMOE_IT_NOPASSWD_USER        ssh only: key auth user whose sudo needs no password
+  TOMOE_IT_WINRM_CA             winrm only: PEM file that makes the HTTPS listener trusted
   TOMOE_IT_SMB_EXEC             set to 0 for Samba, which cannot run commands
 
 A protocol that is listed but not configured fails instead of being skipped.
@@ -59,9 +61,10 @@ def forwarded(target_port):
         yield listener.getsockname()[1]
 
 
-def tomoe(*args, status=0):
+def tomoe(*args, status=0, stdin=""):
     process = subprocess.run(
         [sys.executable, "-m", "tomoe", *map(str, args)],
+        input=stdin,
         capture_output=True,
         encoding="utf-8",
         errors="replace",
@@ -129,6 +132,23 @@ def test_failing_command(executor):
         fails(*executor.auth, "-c", "Get-Item C:\\does-not-exist")
 
 
+def test_exit_code_is_the_remote_one(executor):
+    command = "cmd /c exit 7" if executor.windows else "exit 7"
+    assert "Failed, exit code 7" in fails(*executor.auth, "-c", command)
+
+
+def test_several_hosts_with_output_files(executor, tmp_path):
+    """One host works and one does not exist (192.0.2.0/24 is reserved for documentation)."""
+    hosts = tmp_path / "hosts"
+    hosts.write_text("127.0.0.1\n192.0.2.1\n")
+    arguments = [str(hosts) if item == "127.0.0.1" else item for item in executor.auth]
+    output = tomoe(*arguments, "-c", "echo hello", "-o", tmp_path / "out", status=1)
+    assert "1/2 hosts successful" in output
+    (written,) = [path for path in (tmp_path / "out").rglob("*") if path.is_file()]
+    assert "127.0.0.1" in written.name
+    assert "hello" in written.read_text(encoding="utf-8")
+
+
 def test_json(executor):
     process = subprocess.run(
         [sys.executable, "-m", "tomoe", *executor.auth, "-c", "echo hello", "--json"],
@@ -168,6 +188,88 @@ def test_sudo(target, tmp_path):
     # This test's own local process has the password in argv; sudo must not.
     assert not [line for line in output.splitlines() if "sudo -S" in line and password in line and "tomoe" not in line]
     assert "incorrect password" in fails(*sudo, "wrong", "-c", "id -un").lower()
+
+
+def test_sudo_uses_the_login_password(target):
+    password = os.environ.get("TOMOE_IT_SUDO_PASSWORD")
+    if target.name != "ssh" or target.windows or password is None:
+        pytest.skip("no sudo password configured")
+    assert "    root\n" in succeeds(*target.login, "-p", password, "--sudo", "-c", "id -un")
+    assert "Invalid credentials." in fails(*target.login, "-p", "definitely-wrong", "-c", "id -un")
+
+
+def test_sudo_without_a_password(target):
+    user = os.environ.get("TOMOE_IT_NOPASSWD_USER")
+    if target.name != "ssh" or user is None:
+        pytest.skip("no passwordless sudo user configured")
+    assert "    root\n" in succeeds("ssh", "127.0.0.1", "-u", user, "--os", "linux", "--sudo", "-c", "id -un")
+    # The usual login user must type a password, so sudo has to refuse right away.
+    assert "password is required" in fails(*target.login, "--sudo", "-c", "id -un")
+
+
+def test_unencrypted_smb(target, tmp_path):
+    if target.name != "smb":
+        pytest.skip("SMB only")
+    source = tmp_path / "file.txt"
+    source.write_text("content")
+    succeeds(*target.auth, "--no-encrypt", "--upload", source, target.temp + ".txt")
+    if target.executes:
+        assert "    hello\n" in succeeds(*target.auth, "--no-encrypt", "-c", "echo hello")
+
+
+def test_smb_cmd_shell(executor, tmp_path):
+    if executor.name != "smb":
+        pytest.skip("SMB only")
+    cmd = [*executor.auth, "--shell", "cmd"]
+    assert "    [Windows_NT]\n" in succeeds(*cmd, "-c", "echo [%OS%]")
+    script = tmp_path / "hello.bat"
+    script.write_text("@echo off\necho %2 then %1\nexit /b %3\n")
+    assert "    two then one\n" in succeeds(*cmd, "-s", script, "-a=one two 0")
+    assert "Failed, exit code 5" in fails(*cmd, "-s", script, "-a=one two 5")
+
+
+def test_smb_runs_as_system(executor):
+    if executor.name != "smb":
+        pytest.skip("SMB only")
+    assert "nt authority\\system" in succeeds(*executor.auth, "-c", "whoami").lower()
+
+
+def test_winrm_over_https(target, tmp_path):
+    ca = os.environ.get("TOMOE_IT_WINRM_CA")
+    if target.name != "winrm" or ca is None:
+        pytest.skip("no HTTPS listener configured")
+    https = [*target.auth, "--ssl"]
+    assert "is not trusted" in fails(*https, "-c", "echo hello")
+    assert "    hello\n" in succeeds(*https, "--ca-cert", ca, "-c", "echo hello")
+    assert "    hello\n" in succeeds(*https, "--insecure", "-c", "echo hello")
+    source = tmp_path / "file.txt"
+    source.write_text("content")
+    succeeds(*https, "--ca-cert", ca, "--upload", source, target.temp + ".txt")
+    succeeds(*https, "--ca-cert", ca, "--download", target.temp + ".txt", tmp_path / "back.txt")
+    assert (tmp_path / "back.txt").read_text() == "content"
+
+
+def test_interactive_shell(target, tmp_path, monkeypatch):
+    if target.name != "winrm":
+        pytest.skip("WinRM only")
+    name = f"tomoe_it_{uuid.uuid4().hex[:8]}.txt"
+    (tmp_path / "up").mkdir()
+    (tmp_path / "up" / name).write_text("content")
+    monkeypatch.chdir(tmp_path)
+    lines = [
+        "$x = 20",
+        "'sum-' + ($x + 1)",  # state survives between lines
+        "Get-Item C:\\does-not-exist",  # an error does not end the shell
+        "cd C:\\Windows\\Temp",
+        f'upload "{tmp_path / "up" / name}"',
+        f"download {name}",
+        "exit",
+    ]
+    output = tomoe(*target.auth, "-i", stdin="\n".join(lines) + "\n")
+    assert "sum-21" in output
+    assert "does-not-exist" in output
+    assert "PS C:\\Windows\\Temp>" in output
+    assert (tmp_path / name).read_text() == "content", output
 
 
 def test_directory_round_trip(target, tree, tmp_path):
