@@ -54,7 +54,6 @@ def host(monkeypatch):
                         raise reply
                     self.output = reply
             vars(self.streams).update(host.streams)
-            self.had_errors = bool(self.streams.error)
 
     def wsman(server, **kwargs):
         host.usernames.append(kwargs["username"])

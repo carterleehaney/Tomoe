@@ -101,7 +101,9 @@ class WinRMSession(Session):
         """Run an internal script. Any error it reports is a failure."""
         ps = self.pipeline(script)
         ps.invoke()
-        if ps.had_errors:
+        # pypsrp sets had_errors only when the pipeline stops, not for errors
+        # such as one unreadable directory in a listing.
+        if ps.had_errors or ps.streams.error:
             raise RuntimeError("; ".join(str(error) for error in ps.streams.error) or "Unknown PowerShell error")
         return [str(item) for item in ps.output if item is not None]
 
