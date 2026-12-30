@@ -141,6 +141,13 @@ def test_json(executor):
     assert (host["success"], host["exit_code"], host["output"]) == (True, 0, "hello")
 
 
+def test_double_quotes(executor):
+    if not executor.windows:
+        pytest.skip("Linux commands are not re-quoted")
+    output = succeeds(*executor.auth, "-c", '$x = "a  b"; Write-Output "[$x] & | %PATH%"')
+    assert "    [a  b] & | %PATH%\n" in output
+
+
 def test_script_with_arguments(executor, tmp_path):
     script = tmp_path / ("hello.ps1" if executor.windows else "hello.sh")
     script.write_text('param($a, $b) "$b then $a"' if executor.windows else 'echo "$2 then $1"\n')

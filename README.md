@@ -167,6 +167,14 @@ tomoe winrm .\Credentials\hosts -u .\Credentials\usernames -p .\Credentials\pass
     essos\administrator
 ```
 
+Commands can contain double quotes, line breaks, and characters such as `&` or `|`:
+
+```
+tomoe smb hosts -u admin -p passwords -c 'Write-Output "free: $((Get-PSDrive C).Free)"'
+```
+
+Over SMB and Windows SSH, commands are limited to 8,191 characters after quoting. Use a script for anything longer.
+
 #### Exit Status
 
 A host counts as failed when the remote command exits with a non-zero code, and its output is still shown. `tomoe` itself exits with:

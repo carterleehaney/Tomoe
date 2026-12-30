@@ -12,7 +12,7 @@ from contextlib import suppress
 
 import paramiko
 
-from tomoe import paths
+from tomoe import paths, powershell
 from tomoe.errors import AuthenticationError, ConnectionFailed
 from tomoe.models import Execute, Outcome
 from tomoe.protocols.base import RemoteTree, Session, combine_output
@@ -88,7 +88,9 @@ class SSHSession(Session):
         if operation.script is None:
             command = operation.command or ""
             if self.target_os != paths.LINUX:
-                command = f'powershell.exe -NoProfile -NonInteractive -Command "{command}"'
+                command = powershell.check_length(
+                    f"powershell.exe -NoProfile -NonInteractive {powershell.arguments(command)}"
+                )
             return self._run(command)
 
         name = f"tomoe_{uuid.uuid4().hex[:8]}"
