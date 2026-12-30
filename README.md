@@ -90,6 +90,7 @@ Common options (accepted by every protocol):
   -a ARGS             arguments to pass to the script
   -t THREADS          maximum concurrent threads (default: 10)
   -o DIR              per-host output directory
+  --json              results as JSON on stdout, progress on stderr
   -v                  verbose status messages
   --show-failures     show failed hosts in compact-mode log
 
@@ -221,6 +222,16 @@ For SSH on Linux targets, use `--os linux` and remote paths as on the server (e.
 Use `-o DIR` to write each host's command or script output to a file under `DIR` (e.g. `DIR\<host>.txt`).
 
 <img width="1406" height="791" alt="image" src="https://github.com/user-attachments/assets/47e15031-5cd7-4ac7-b4af-3bcb40e060ec" />
+
+#### JSON Output
+
+Use `--json` to get machine-readable results. Stdout carries a single JSON document; progress and logs go to stderr, so piping is safe:
+
+```
+tomoe ssh hosts -u admin --os linux -c "df -h /" --json | jq -r '.hosts[] | select(.success | not) | .host'
+```
+
+Each entry in `hosts` has `host`, `success`, `username`, `message`, `output`, and `exit_code` (`null` when nothing ran or for file transfers). Passwords are never included.
 
 #### Compact Mode
 

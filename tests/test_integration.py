@@ -10,6 +10,7 @@
 A protocol that is listed but not configured fails instead of being skipped.
 """
 
+import json
 import os
 import subprocess
 import sys
@@ -95,6 +96,18 @@ def test_failing_command(executor):
     assert "    before\n" in fails(*executor.auth, "-c", f"echo before; {native}")
     if executor.windows:
         fails(*executor.auth, "-c", "Get-Item C:\\does-not-exist")
+
+
+def test_json(executor):
+    process = subprocess.run(
+        [sys.executable, "-m", "tomoe", *executor.auth, "-c", "echo hello", "--json"],
+        capture_output=True,
+        encoding="utf-8",
+        timeout=45,
+        check=False,
+    )
+    (host,) = json.loads(process.stdout)["hosts"]
+    assert (host["success"], host["exit_code"], host["output"]) == (True, 0, "hello")
 
 
 def test_script_with_arguments(executor, tmp_path):

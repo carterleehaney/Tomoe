@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import sys
 from collections import Counter, deque
 from collections.abc import Iterator
 from contextlib import contextmanager
+from dataclasses import asdict
 from threading import Lock
 
 from rich.console import Console, Group, RenderableType
@@ -188,6 +190,19 @@ def print_results(results: list[HostResult], console: Console) -> None:
     if failures:
         summary += f" ([red]{len(failures)} failed[/red])"
     console.print(summary)
+
+
+def print_json(results: list[HostResult], protocol: str, operation: str) -> None:
+    """Write one JSON document to stdout. Everything else goes to stderr."""
+    document = {
+        "protocol": protocol,
+        "operation": operation,
+        "succeeded": sum(result.success for result in results),
+        "failed": sum(not result.success for result in results),
+        "hosts": [asdict(result) for result in results],
+    }
+    json.dump(document, sys.stdout, indent=2, ensure_ascii=False)
+    sys.stdout.write("\n")
 
 
 def write_output_files(results: list[HostResult], output_dir: str, console: Console) -> None:

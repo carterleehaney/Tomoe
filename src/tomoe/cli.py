@@ -8,7 +8,7 @@ import os
 
 from rich.console import Console
 
-from tomoe.display import ProgressView, force_utf8_output, print_results, write_output_files
+from tomoe.display import ProgressView, force_utf8_output, print_json, print_results, write_output_files
 from tomoe.errors import INTERRUPTED
 from tomoe.models import Credential, Download, Execute, HostResult, Operation, Options, Upload
 from tomoe.protocols import PROTOCOLS
@@ -61,6 +61,7 @@ def build_parser() -> argparse.ArgumentParser:
         "-t", "--threads", type=positive_int, default=10, help="maximum concurrent threads (default: 10)"
     )
     shared.add_argument("-o", "--output", metavar="DIR", help="output directory to create for per-host result files")
+    shared.add_argument("--json", action="store_true", help="print results as JSON on stdout and progress on stderr")
 
     epilog = (
         "Common options (accepted by every protocol):\n"
@@ -75,6 +76,7 @@ def build_parser() -> argparse.ArgumentParser:
         "  -a ARGS             arguments to pass to the script\n"
         "  -t THREADS          maximum concurrent threads (default: 10)\n"
         "  -o DIR              per-host output directory\n"
+        "  --json              results as JSON on stdout, progress on stderr\n"
         "  -v                  verbose status messages\n"
         "  --show-failures     show failed hosts in compact-mode log\n"
         "\n"
@@ -151,6 +153,8 @@ def parse_operation(parser: argparse.ArgumentParser, args: argparse.Namespace) -
     if args.interactive:
         if executing or args.upload or args.download:
             parser.error("--interactive cannot be combined with --command, --script, --upload, or --download")
+        if args.json:
+            parser.error("--interactive cannot be combined with --json")
         return None
     if args.upload:
         if executing:
@@ -235,7 +239,7 @@ def main() -> None:
         passwords = [*read_required(parser, "passwords", args.password)]
     credentials = [Credential(username, password, args.domain) for username in usernames for password in passwords]
 
-    console = Console()
+    console = Console(stderr=args.json)
     print_plan(console, args, len(hosts), len(usernames), len(passwords), operation)
 
     if operation is None:
@@ -252,7 +256,10 @@ def main() -> None:
     )
     view = ProgressView(hosts, console, show_failures=args.show_failures or args.verbose)
     results = run_hosts(hosts, job, view, max_workers=args.threads)
-    print_results(results, console)
+    if args.json:
+        print_json(results, args.protocol, type(operation).__name__.lower())
+    else:
+        print_results(results, console)
     if args.output:
         write_output_files(results, args.output, console)
     if status := exit_status(results):

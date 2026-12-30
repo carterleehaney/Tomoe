@@ -1,5 +1,7 @@
 """What main() accepts, rejects, and hands to the runner."""
 
+import json
+
 import pytest
 
 from tomoe import cli
@@ -99,6 +101,7 @@ def test_output_directory(run, tmp_path):
         (["ssh", "h", *LOGIN, "--download", "y", "/no/such/dir/y"], "parent directory not found"),
         (["ssh", "h", *LOGIN, "-s", "/no/such/script"], "local script not found"),
         (["winrm", "h", *LOGIN, "-i", "-c", "x"], "--interactive cannot be combined"),
+        (["winrm", "h", *LOGIN, "-i", "--json"], "--interactive cannot be combined with --json"),
         (["winrm", "10.0.0.1-2", *LOGIN, "-i"], "requires a single target host"),
         (["ssh", "10.0.0.0/8", *LOGIN, "-c", "x"], "only /24, /25, and /26"),
         (["ssh", "h", *LOGIN, "-c", "x", "-t", "0"], "must be at least 1"),
@@ -106,6 +109,46 @@ def test_output_directory(run, tmp_path):
 )
 def test_invalid_usage(rejects, argv, message):
     rejects(argv, message)
+
+
+def test_json_is_the_only_thing_on_stdout(run, monkeypatch, capsys, tmp_path):
+    results = [
+        HostResult("a", True, "admin", "Command executed successfully.", "né [red]x[/red]\n:smile:", 0),
+        HostResult("b", False, "admin", "Exited with code 3.", "disk full", 3),
+    ]
+    monkeypatch.setattr(cli, "run_hosts", lambda *args, **kwargs: results)
+    monkeypatch.setattr("sys.argv", ["tomoe", "ssh", "a", *LOGIN, "-c", "x", "--json", "-v", "-o", str(tmp_path / "o")])
+    with pytest.raises(SystemExit) as error:
+        cli.main()
+    assert error.value.code == 1
+    stdout, stderr = capsys.readouterr()
+    assert json.loads(stdout) == {
+        "protocol": "ssh",
+        "operation": "execute",
+        "succeeded": 1,
+        "failed": 1,
+        "hosts": [
+            {
+                "host": "a",
+                "success": True,
+                "username": "admin",
+                "message": "Command executed successfully.",
+                "output": "né [red]x[/red]\n:smile:",
+                "exit_code": 0,
+            },
+            {
+                "host": "b",
+                "success": False,
+                "username": "admin",
+                "message": "Exited with code 3.",
+                "output": "disk full",
+                "exit_code": 3,
+            },
+        ],
+    }
+    assert "Targets: 1 host(s)" in stderr
+    assert "Wrote 2 file(s)" in stderr
+    assert "pw" not in stdout
 
 
 @pytest.mark.parametrize(
