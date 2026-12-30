@@ -12,7 +12,7 @@ import paramiko
 
 from tomoe import paths
 from tomoe.errors import AuthenticationError, ConnectionFailed
-from tomoe.models import Execute
+from tomoe.models import Execute, Outcome
 from tomoe.protocols.base import RemoteTree, Session, combine_output
 
 log = logging.getLogger(__name__)
@@ -81,7 +81,7 @@ class SSHSession(Session):
             self._sftp_client = self._connection.open_sftp()
         return self._sftp_client
 
-    def execute(self, operation: Execute) -> str:
+    def execute(self, operation: Execute) -> Outcome:
         self.report("Authenticated, preparing command...")
         if operation.script is None:
             command = operation.command or ""
@@ -111,7 +111,7 @@ class SSHSession(Session):
         except Exception as exc:
             log.warning("Could not remove %s from %s: %s", remote_script, self.host, exc)
 
-    def _run(self, command: str) -> str:
+    def _run(self, command: str) -> Outcome:
         log.info("Executing on %s: %s", self.host, command)
         self.report("Executing...")
         _, stdout, _ = self._connection.exec_command(command)
@@ -121,9 +121,10 @@ class SSHSession(Session):
 
         stderr = combine_output(None, raw_stderr)
         if "is not recognized" in stderr or "cannot be loaded" in stderr:
-            return f"ERROR: {stderr}"
+            return Outcome(f"ERROR: {stderr}", exit_code)
         outcome = "Command failed with" if exit_code else "Command executed with"
-        return combine_output(raw_stdout, raw_stderr) or f"{outcome} exit code {exit_code}"
+        output = combine_output(raw_stdout, raw_stderr) or f"{outcome} exit code {exit_code}"
+        return Outcome(output, exit_code)
 
     def _drain(self, channel: paramiko.Channel) -> tuple[bytes, bytes]:
         """Read both streams as they arrive.

@@ -11,7 +11,7 @@ from rich.console import Console
 from tomoe import runner
 from tomoe.display import ProgressView
 from tomoe.errors import ConnectionFailed
-from tomoe.models import Credential, Download, Execute
+from tomoe.models import Credential, Download, Execute, Outcome
 from tomoe.runner import Job, run_host, run_hosts
 
 COMMAND = Execute(command="whoami")
@@ -53,6 +53,14 @@ def test_failures_that_mention_authentication_do_not_burn_credentials(fake, mess
     result = one_host(Job(fake, credentials("good", "other"), COMMAND))
     assert (result.success, result.message) == (False, message)
     assert len(fake.attempts) == 1
+
+
+def test_a_failing_command_fails_the_host_but_keeps_its_output(fake):
+    fake.on_execute = staticmethod(lambda session: Outcome("disk full", 3))
+    result = one_host(Job(fake, credentials("good", "other"), COMMAND))
+    assert (result.success, result.exit_code, result.output) == (False, 3, "disk full")
+    assert result.message == "Exited with code 3."
+    assert len(fake.attempts) == 1  # the credential worked, so don't try another
 
 
 def test_unreachable_host_tries_no_credentials(fake, monkeypatch):

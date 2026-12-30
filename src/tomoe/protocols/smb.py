@@ -24,7 +24,7 @@ from smbprotocol.exceptions import SMBAuthenticationError, SMBOSError, SMBRespon
 
 from tomoe import paths
 from tomoe.errors import AuthenticationError, ConnectionFailed
-from tomoe.models import Execute
+from tomoe.models import Execute, Outcome
 from tomoe.protocols.base import RemoteTree, Session, combine_output
 
 warnings.filterwarnings("ignore", message=".*ARC4.*")
@@ -35,6 +35,8 @@ CONNECT_TIMEOUT = 30
 COPY_CHUNK = 1024 * 1024
 POLL_INTERVAL = 0.25
 POWERSHELL = r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"
+# $LASTEXITCODE only covers native programs, so a failed cmdlet counts as 1.
+EXIT = "[System.Environment]::Exit($(if ($? -or $LASTEXITCODE) { $LASTEXITCODE } else { 1 }))"
 SCRIPT_TYPES = {"powershell": (".ps1",), "cmd": (".bat", ".cmd")}
 
 ERROR_ACCESS_DENIED = 5
@@ -104,7 +106,7 @@ class SMBSession(Session):
 
     # Execution
 
-    def execute(self, operation: Execute) -> str:
+    def execute(self, operation: Execute) -> Outcome:
         script = operation.script
         if script is not None:
             allowed = SCRIPT_TYPES[self.options.shell]
@@ -136,7 +138,7 @@ class SMBSession(Session):
             if _powershell_missing(stdout):
                 log.info("%s: full PowerShell path not found, retrying with powershell.exe", self.host)
                 stdout, stderr, code = self._run(client, executable, arguments.replace(POWERSHELL, "powershell.exe"))
-            return combine_output(stdout, stderr) or f"Command executed with return code: {code}"
+            return Outcome(combine_output(stdout, stderr) or f"Command executed with return code: {code}", code)
         finally:
             if self.cancelled.is_set():
                 self.report("Shutdown requested, starting SMB cleanup...")
@@ -159,7 +161,7 @@ class SMBSession(Session):
         # cmd.exe closes stdin, and the explicit exit makes PowerShell terminate.
         return "cmd.exe", (
             f"/c {POWERSHELL} -NoProfile -NonInteractive -ExecutionPolicy Bypass "
-            f'-Command "{expression}; [System.Environment]::Exit($LASTEXITCODE)" < NUL 2>&1'
+            f'-Command "{expression}; {EXIT}" < NUL 2>&1'
         )
 
     def _run(self, client: Client, executable: str, arguments: str) -> tuple[bytes | None, bytes | None, int]:

@@ -14,7 +14,7 @@ from pypsrp.wsman import WSMan
 from spnego.exceptions import SpnegoError
 
 from tomoe.errors import AuthenticationError, ConnectionFailed
-from tomoe.models import Execute
+from tomoe.models import Execute, Outcome
 from tomoe.protocols.base import RemoteTree, Session
 from tomoe.targets import read_text
 
@@ -107,7 +107,7 @@ class WinRMSession(Session):
             raise RuntimeError("; ".join(str(error) for error in ps.streams.error) or "Unknown PowerShell error")
         return [str(item) for item in ps.output if item is not None]
 
-    def execute(self, operation: Execute) -> str:
+    def execute(self, operation: Execute) -> Outcome:
         self.report("Authenticated, preparing command...")
         if operation.script is None:
             script = operation.command or ""
@@ -119,7 +119,20 @@ class WinRMSession(Session):
         self.report("Executing...")
         ps = self.pipeline(script)
         ps.invoke()
-        return "\n".join([*(str(item) for item in ps.output), *stream_lines(ps)])
+        output = "\n".join([*(str(item) for item in ps.output), *stream_lines(ps)])
+        return Outcome(output, self._exit_code(ps))
+
+    def _exit_code(self, ps: PowerShell) -> int:
+        """PowerShell Remoting has no exit code, so derive one.
+
+        A native program's code wins. Otherwise any error record means failure,
+        except those that merely wrap a native program's stderr.
+        """
+        native = self._query("$global:LASTEXITCODE")
+        if native and int(native[0]):
+            return int(native[0])
+        failed = any("NativeCommandError" not in str(getattr(error, "fq_error", "")) for error in ps.streams.error)
+        return 1 if ps.had_errors or failed else 0
 
     # pypsrp's Client does not reliably survive several copies on one
     # connection, so every file gets a fresh one.

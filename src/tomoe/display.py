@@ -161,7 +161,7 @@ class ProgressView:
 
 
 def print_results(results: list[HostResult], console: Console) -> None:
-    """Print failures, then each successful host's output, then a summary."""
+    """Print failures, then the output of every host that ran, then a summary."""
     successes = [result for result in results if result.success]
     failures = [result for result in results if not result.success]
     console.print("\nExecution Results\n")
@@ -172,10 +172,10 @@ def print_results(results: list[HostResult], console: Console) -> None:
             console.print(f"  [red]✗[/red] [cyan]{escape(result.host)}[/cyan] [dim]{escape(result.message)}[/dim]")
         console.print()
 
-    for result in successes:
-        console.print(
-            f"[green]✓[/green] [cyan]{escape(result.host)}[/cyan] - Success (user: {escape(str(result.username))})"
-        )
+    for result in [*(failure for failure in failures if failure.output), *successes]:
+        mark = "[green]✓[/green]" if result.success else "[red]✗[/red]"
+        verdict = "Success" if result.success else f"Failed, exit code {result.exit_code}"
+        console.print(f"{mark} [cyan]{escape(result.host)}[/cyan] - {verdict} (user: {escape(str(result.username))})")
         if result.output:
             console.print("  [dim]Output:[/dim]")
             for line in result.output.strip().split("\n"):
@@ -191,11 +191,11 @@ def print_results(results: list[HostResult], console: Console) -> None:
 
 
 def write_output_files(results: list[HostResult], output_dir: str, console: Console) -> None:
-    """Write each successful host's output to ``<output_dir>/<host>.txt``."""
+    """Write the output of every host that ran to ``<output_dir>/<host>.txt``."""
     os.makedirs(output_dir, exist_ok=True)
     written = 0
     for result in results:
-        if result.success and result.output:
+        if result.output:
             with open(os.path.join(output_dir, f"{result.host}.txt"), "w", encoding="utf-8") as file:
                 file.write(result.output)
             written += 1

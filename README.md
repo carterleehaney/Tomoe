@@ -93,6 +93,9 @@ Common options (accepted by every protocol):
   -v                  verbose status messages
   --show-failures     show failed hosts in compact-mode log
 
+Exit status: 0 if every host succeeded, 1 if any failed, 2 for invalid usage,
+130 if interrupted.
+
 Run 'tomoe {smb,winrm,ssh} -h' for protocol-specific options.
 ```
 
@@ -149,6 +152,19 @@ tomoe winrm .\Credentials\hosts -u .\Credentials\usernames -p .\Credentials\pass
   Output:
     essos\administrator
 ```
+
+#### Exit Status
+
+A host counts as failed when the remote command exits with a non-zero code, and its output is still shown. `tomoe` itself exits with:
+
+| Code | Meaning |
+| --- | --- |
+| 0 | Every host succeeded |
+| 1 | At least one host failed |
+| 2 | Invalid usage |
+| 130 | Interrupted with Ctrl-C |
+
+A failed PowerShell cmdlet counts as exit code 1. WinRM has no exit codes of its own, so Tomoe uses `$LASTEXITCODE` and the error stream; a script's own `exit 3` is not visible there.
 
 #### File Upload
 

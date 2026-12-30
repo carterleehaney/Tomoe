@@ -8,7 +8,7 @@ from collections.abc import Callable
 
 from tomoe import paths
 from tomoe.errors import AuthenticationError
-from tomoe.models import Execute
+from tomoe.models import Execute, Outcome
 from tomoe.protocols import Session
 from tomoe.protocols.base import RemoteTree
 
@@ -25,7 +25,7 @@ class FakeSession(Session):
     windows = True
     accepted = "good"
     attempts: list[tuple[str, str, str | None]] = []
-    on_execute: Callable[[FakeSession], str] = staticmethod(lambda session: f"ran on {session.host}")
+    on_execute: Callable[[FakeSession], str | Outcome] = staticmethod(lambda session: f"ran on {session.host}")
 
     @property
     def target_os(self) -> str:
@@ -42,8 +42,9 @@ class FakeSession(Session):
     def close(self) -> None:
         pass
 
-    def execute(self, operation: Execute) -> str:
-        return type(self).on_execute(self)
+    def execute(self, operation: Execute) -> Outcome:
+        result = type(self).on_execute(self)
+        return result if isinstance(result, Outcome) else Outcome(result)
 
     def put_file(self, local: str, remote: str) -> None:
         shutil.copyfile(local, self._real(remote))

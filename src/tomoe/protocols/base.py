@@ -17,7 +17,7 @@ from typing import ClassVar, TypeVar
 
 from tomoe import paths
 from tomoe.errors import Cancelled
-from tomoe.models import Credential, Download, Execute, Operation, Options, Upload
+from tomoe.models import Credential, Download, Execute, Operation, Options, Outcome, Upload
 
 SessionT = TypeVar("SessionT", bound="Session")
 
@@ -86,8 +86,8 @@ class Session(ABC):
         """Release everything ``open`` acquired. Must be safe to call twice."""
 
     @abstractmethod
-    def execute(self, operation: Execute) -> str:
-        """Run a command or script and return its output."""
+    def execute(self, operation: Execute) -> Outcome:
+        """Run a command or script and return its output and exit code."""
 
     @abstractmethod
     def put_file(self, local: str, remote: str) -> None:
@@ -115,11 +115,11 @@ class Session(ABC):
 
     # Shared behaviour
 
-    def perform(self, operation: Operation) -> str:
+    def perform(self, operation: Operation) -> Outcome:
         if isinstance(operation, Upload):
-            return self.upload(operation.source, operation.dest)
+            return Outcome(self.upload(operation.source, operation.dest))
         if isinstance(operation, Download):
-            return self.download(operation.source, operation.dest)
+            return Outcome(self.download(operation.source, operation.dest))
         return self.execute(operation)
 
     def check_cancelled(self) -> None:

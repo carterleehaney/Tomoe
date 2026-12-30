@@ -12,7 +12,7 @@ from dataclasses import dataclass, field, replace
 from threading import Event, Thread
 
 from tomoe.display import ProgressView
-from tomoe.errors import AuthenticationError, Cancelled, ConnectionFailed
+from tomoe.errors import INTERRUPTED, AuthenticationError, Cancelled, ConnectionFailed
 from tomoe.models import Credential, Download, HostResult, Operation, Options, Status
 from tomoe.protocols import Session
 
@@ -59,14 +59,18 @@ def run_host(host: str, job: Job, update: StatusCallback, cancelled: Event) -> H
 
             try:
                 with job.protocol(host, credential, job.options, report, cancelled) as session:
-                    output = session.perform(job.operation)
+                    outcome = session.perform(job.operation)
             except AuthenticationError as exc:
                 log.info("%s", exc)
                 update("trying", user, "Authentication failed, trying next.")
                 continue
+            if outcome.exit_code:
+                message = f"Exited with code {outcome.exit_code}."
+                update("failed", user, message)
+                return HostResult(host, False, user, message, outcome.output, outcome.exit_code)
             done = job.operation.done
             update("success", user, f"{done}.")
-            return HostResult(host, True, user, f"{done} successfully.", output)
+            return HostResult(host, True, user, f"{done} successfully.", outcome.output, outcome.exit_code)
     except Exception as exc:
         log.info("%s failed", host, exc_info=not isinstance(exc, (Cancelled, ConnectionFailed)))
         message = str(exc) or type(exc).__name__
@@ -141,6 +145,6 @@ def run_hosts(hosts: list[str], job: Job, view: ProgressView, max_workers: int =
                 collect(timeout=0)
             for host in hosts:
                 if host not in results:
-                    view.update(host, "failed", message="Interrupted by user.")
-                    results[host] = HostResult(host, False, message="Interrupted by user.")
+                    view.update(host, "failed", message=INTERRUPTED)
+                    results[host] = HostResult(host, False, message=INTERRUPTED)
     return list(results.values())

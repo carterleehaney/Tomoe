@@ -3,6 +3,7 @@
 import pytest
 
 from tomoe import cli
+from tomoe.errors import INTERRUPTED
 from tomoe.models import Credential, Download, Execute, HostResult, Upload
 
 LOGIN = ["-u", "admin", "-p", "pw"]
@@ -105,6 +106,29 @@ def test_output_directory(run, tmp_path):
 )
 def test_invalid_usage(rejects, argv, message):
     rejects(argv, message)
+
+
+@pytest.mark.parametrize(
+    ("results", "status"),
+    [
+        ([HostResult("a", True), HostResult("b", True)], 0),
+        ([HostResult("a", True), HostResult("b", False, message="Exited with code 3.")], 1),
+        (
+            [HostResult("a", False, message="Port 22 not reachable on a"), HostResult("b", False, message=INTERRUPTED)],
+            130,
+        ),
+    ],
+)
+def test_exit_status(run, monkeypatch, results, status):
+    """Regression: tomoe exited 0 even when every host failed."""
+    monkeypatch.setattr(cli, "run_hosts", lambda *args, **kwargs: results)
+    monkeypatch.setattr("sys.argv", ["tomoe", "ssh", "h", *LOGIN, "-c", "x"])
+    if status == 0:
+        cli.main()
+    else:
+        with pytest.raises(SystemExit) as error:
+            cli.main()
+        assert error.value.code == status
 
 
 @pytest.mark.parametrize("option", ["hosts", "usernames", "passwords"])

@@ -12,7 +12,7 @@ from rich.console import Console
 
 from tomoe import shell
 from tomoe.errors import AuthenticationError, ConnectionFailed
-from tomoe.models import Credential, Execute
+from tomoe.models import Credential, Execute, Outcome
 from tomoe.protocols import winrm
 
 
@@ -21,6 +21,7 @@ class Host:
 
     def __init__(self):
         self.scripts, self.replies, self.streams, self.open_error, self.usernames = [], {}, {}, None, []
+        self.streams_for = {}  # like streams, but only for scripts matching a regex
 
 
 @pytest.fixture
@@ -54,6 +55,9 @@ def host(monkeypatch):
                         raise reply
                     self.output = reply
             vars(self.streams).update(host.streams)
+            for pattern, streams in host.streams_for.items():
+                if re.search(pattern, self.script):
+                    vars(self.streams).update(streams)
 
     def wsman(server, **kwargs):
         host.usernames.append(kwargs["username"])
@@ -72,10 +76,28 @@ def session(username="admin", domain=""):
 
 def test_all_streams_are_returned_in_order(host):
     host.replies = {"^whoami$": ["corp\\admin"]}
-    host.streams = {"information": [SimpleNamespace(message_data="info")], "warning": ["careful"], "error": ["bad"]}
+    host.streams_for = {
+        "whoami": {"information": [SimpleNamespace(message_data="info")], "warning": ["careful"], "error": ["bad"]}
+    }
     with session() as open_session:
         output = open_session.execute(Execute(command="whoami"))
-    assert output == "corp\\admin\ninfo\nWARNING: careful\nERROR: bad"
+    assert output == Outcome("corp\\admin\ninfo\nWARNING: careful\nERROR: bad", 1)
+
+
+@pytest.mark.parametrize(
+    ("native", "errors", "code"),
+    [
+        ([None], [], 0),
+        ([3], [], 3),
+        ([0], ["cmdlet failed"], 1),
+        ([0], [SimpleNamespace(fq_error="NativeCommandError")], 0),  # a program that logs to stderr
+    ],
+)
+def test_exit_code(host, native, errors, code):
+    host.replies = {"LASTEXITCODE": native}
+    host.streams_for = {"^run$": {"error": errors}}
+    with session() as open_session:
+        assert open_session.execute(Execute(command="run")).exit_code == code
 
 
 def test_script_arguments_survive_a_trailing_comment(host, tmp_path):
@@ -83,7 +105,7 @@ def test_script_arguments_survive_a_trailing_comment(host, tmp_path):
     script.write_text("param($a) $a # done", encoding="utf-8-sig")
     with session() as open_session:
         open_session.execute(Execute(script=str(script), args="-a 1"))
-    assert host.scripts == ["& {param($a) $a # done\n} -a 1"]
+    assert host.scripts[0] == "& {param($a) $a # done\n} -a 1"
 
 
 def test_domain_in_the_username_wins(host):

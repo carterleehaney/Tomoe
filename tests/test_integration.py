@@ -27,7 +27,7 @@ pytestmark = [
 ]
 
 
-def tomoe(*args):
+def tomoe(*args, status=0):
     process = subprocess.run(
         [sys.executable, "-m", "tomoe", *map(str, args)],
         capture_output=True,
@@ -36,12 +36,20 @@ def tomoe(*args):
         timeout=45,
         check=False,
     )
-    return process.stdout + process.stderr
+    output = process.stdout + process.stderr
+    assert process.returncode == status, output
+    return output
 
 
 def succeeds(*args):
     output = tomoe(*args)
     assert "1/1 hosts successful" in output, output
+    return output
+
+
+def fails(*args):
+    output = tomoe(*args, status=1)
+    assert "0/1 hosts successful" in output, output
     return output
 
 
@@ -82,6 +90,13 @@ def test_command(executor):
     assert "    [x]\n" in output
 
 
+def test_failing_command(executor):
+    native = "cmd /c exit 1" if executor.windows else "exit 1"
+    assert "    before\n" in fails(*executor.auth, "-c", f"echo before; {native}")
+    if executor.windows:
+        fails(*executor.auth, "-c", "Get-Item C:\\does-not-exist")
+
+
 def test_script_with_arguments(executor, tmp_path):
     script = tmp_path / ("hello.ps1" if executor.windows else "hello.sh")
     script.write_text('param($a, $b) "$b then $a"' if executor.windows else 'echo "$2 then $1"\n')
@@ -106,9 +121,7 @@ def test_single_file_round_trip(target, tmp_path):
 
 
 def test_missing_remote_path_fails(target, tmp_path):
-    output = tomoe(*target.auth, "--download", target.temp + "-missing", tmp_path / "out")
-    assert "Remote path not found" in output
-    assert "0/1 hosts successful" in output
+    assert "Remote path not found" in fails(*target.auth, "--download", target.temp + "-missing", tmp_path / "out")
 
 
 def test_falls_back_to_the_next_password(target, tmp_path):
@@ -119,7 +132,7 @@ def test_falls_back_to_the_next_password(target, tmp_path):
     source = tmp_path / "file.txt"
     source.write_text("content")
     succeeds(*target.login, "-p", passwords, "--upload", source, target.temp + ".txt")
-    output = tomoe(*target.login, "-p", "definitely-wrong", "--upload", source, target.temp + ".txt")
+    output = fails(*target.login, "-p", "definitely-wrong", "--upload", source, target.temp + ".txt")
     assert "Invalid credentials." in output
 
 
@@ -150,5 +163,5 @@ def test_failed_script_is_removed(linux_ssh, tmp_path):
     marker = uuid.uuid4().hex
     script = tmp_path / f"fail.{marker}"
     script.write_text("exit 3\n")
-    assert "exit code 3" in succeeds(*linux_ssh.auth, "-s", script)
+    assert "Failed, exit code 3" in fails(*linux_ssh.auth, "-s", script)
     assert marker not in succeeds(*linux_ssh.auth, "-c", "ls /tmp")

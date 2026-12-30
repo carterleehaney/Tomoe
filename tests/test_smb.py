@@ -10,7 +10,7 @@ from smbprotocol.exceptions import SMB2ErrorResponse, SMBAuthenticationError, SM
 from smbprotocol.header import SMB2HeaderResponse
 
 from tomoe.errors import AuthenticationError, Cancelled, ConnectionFailed
-from tomoe.models import Credential, Execute, Options
+from tomoe.models import Credential, Execute, Options, Outcome
 from tomoe.protocols import smb
 
 
@@ -95,7 +95,7 @@ def execute(operation, cancelled=None, **options):
 def test_nonzero_exit_runs_the_command_once(client):
     """Regression: any failing PowerShell command was silently run twice."""
     client.outputs = [(b"partial\r\nwork", b"oops", 3)] * 2
-    assert execute(Execute(command="native.exe")) == "partial\nwork\noops"
+    assert execute(Execute(command="native.exe")) == Outcome("partial\nwork\noops", 3)
     assert len(client.last.commands) == 1
 
 
@@ -110,7 +110,7 @@ def test_output_that_resembles_a_missing_shell_is_not_retried(client, output):
 
 def test_retries_when_powershell_itself_was_missing(client):
     client.outputs = [(b"The system cannot find the path specified.\r\n", b"", 1), (b"ok", b"", 0)]
-    assert execute(Execute(command="x")) == "ok"
+    assert execute(Execute(command="x")) == Outcome("ok", 0)
     first, second = client.last.commands
     assert first == second.replace("powershell.exe", smb.POWERSHELL)
 
@@ -119,7 +119,7 @@ def test_command_lines(client):
     execute(Execute(command="dir C:\\"), shell="cmd")
     assert client.last.commands == ["/c dir C:\\"]
     execute(Execute(command="Get-Date"))
-    assert '-Command "Get-Date; [System.Environment]::Exit($LASTEXITCODE)" < NUL 2>&1' in client.last.commands[0]
+    assert f'-Command "Get-Date; {smb.EXIT}" < NUL 2>&1' in client.last.commands[0]
 
 
 def test_connection_settings(client):
@@ -129,7 +129,7 @@ def test_connection_settings(client):
 
 def test_empty_output_reports_the_exit_code(client):
     client.outputs = [(b"", b"", 7)]
-    assert execute(Execute(command="x")) == "Command executed with return code: 7"
+    assert execute(Execute(command="x")) == Outcome("Command executed with return code: 7", 7)
 
 
 @pytest.mark.parametrize("refuse_admin", [False, True])

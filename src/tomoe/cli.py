@@ -9,7 +9,8 @@ import os
 from rich.console import Console
 
 from tomoe.display import ProgressView, force_utf8_output, print_results, write_output_files
-from tomoe.models import Credential, Download, Execute, Operation, Options, Upload
+from tomoe.errors import INTERRUPTED
+from tomoe.models import Credential, Download, Execute, HostResult, Operation, Options, Upload
 from tomoe.protocols import PROTOCOLS
 from tomoe.runner import Job, run_hosts
 from tomoe.targets import read_entries, resolve_targets
@@ -76,6 +77,9 @@ def build_parser() -> argparse.ArgumentParser:
         "  -o DIR              per-host output directory\n"
         "  -v                  verbose status messages\n"
         "  --show-failures     show failed hosts in compact-mode log\n"
+        "\n"
+        "Exit status: 0 if every host succeeded, 1 if any failed, 2 for invalid usage,\n"
+        "130 if interrupted.\n"
         "\n"
         "Run 'tomoe {smb,winrm,ssh} -h' for protocol-specific options."
     )
@@ -198,6 +202,16 @@ def print_plan(
     console.print()
 
 
+def exit_status(results: list[HostResult]) -> int:
+    """0 if every host succeeded, 1 if any failed, 130 after Ctrl-C.
+
+    argparse already uses 2 for invalid usage.
+    """
+    if any(result.message == INTERRUPTED for result in results):
+        return 130
+    return 0 if all(result.success for result in results) else 1
+
+
 def main() -> None:
     force_utf8_output()
     parser = build_parser()
@@ -241,3 +255,5 @@ def main() -> None:
     print_results(results, console)
     if args.output:
         write_output_files(results, args.output, console)
+    if status := exit_status(results):
+        raise SystemExit(status)

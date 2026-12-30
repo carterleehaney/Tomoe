@@ -60,6 +60,14 @@ class Download:
 Operation = Execute | Upload | Download
 
 
+@dataclass(frozen=True)
+class Outcome:
+    """What an operation produced. File transfers have no exit code."""
+
+    output: str
+    exit_code: int | None = None
+
+
 @dataclass
 class HostResult:
     """Final outcome for one host."""
@@ -69,6 +77,7 @@ class HostResult:
     username: str | None = None
     message: str = ""
     output: str = ""
+    exit_code: int | None = None
 
 
 @dataclass

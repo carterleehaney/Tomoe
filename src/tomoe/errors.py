@@ -6,6 +6,8 @@ credential itself was refused, never because some message mentions
 authentication.
 """
 
+INTERRUPTED = "Interrupted by user."
+
 
 class TomoeError(Exception):
     """Base class for errors raised by Tomoe itself."""
@@ -23,4 +25,4 @@ class Cancelled(TomoeError):
     """The user interrupted the run."""
 
     def __init__(self) -> None:
-        super().__init__("Interrupted by user.")
+        super().__init__(INTERRUPTED)

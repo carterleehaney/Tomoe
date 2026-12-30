@@ -38,6 +38,12 @@ def test_summary_counts_and_failure_reason():
     assert "1/2 hosts successful (1 failed)" in text
 
 
+def test_failed_commands_show_their_output():
+    text = rendered([HostResult("h", False, "u", "Exited with code 3.", "disk full", 3)])
+    assert "✗ h - Failed, exit code 3 (user: u)" in text
+    assert "    disk full\n" in text
+
+
 @pytest.mark.parametrize(("host_count", "compact"), [(13, False), (14, True)])
 def test_compact_view_starts_when_the_table_no_longer_fits(host_count, compact):
     hosts = [f"h{n}" for n in range(host_count)]
@@ -51,10 +57,10 @@ def test_compact_view_starts_when_the_table_no_longer_fits(host_count, compact):
     assert (f"[2/{host_count}]" in buffer.getvalue()) is compact
 
 
-def test_output_files_only_for_successful_hosts(tmp_path):
-    results = [HostResult("h1", True, "u", output="né"), HostResult("h2", False, output="x"), HostResult("h3", True)]
+def test_output_files_for_every_host_that_ran(tmp_path):
+    results = [HostResult("h1", True, "u", output="né"), HostResult("h2", False, output="x"), HostResult("h3", False)]
     write_output_files(results, str(tmp_path / "out"), Console(file=io.StringIO()))
-    assert [path.name for path in (tmp_path / "out").iterdir()] == ["h1.txt"]
+    assert sorted(path.name for path in (tmp_path / "out").iterdir()) == ["h1.txt", "h2.txt"]
     assert (tmp_path / "out" / "h1.txt").read_text(encoding="utf-8") == "né"
 
 
