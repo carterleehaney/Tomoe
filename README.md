@@ -150,6 +150,14 @@ tomoe winrm .\Credentials\hosts -u .\Credentials\usernames -p .\Credentials\pass
     essos\administrator
 ```
 
+Commands can contain double quotes, line breaks, and characters such as `&` or `|`:
+
+```
+tomoe smb hosts -u admin -p passwords -c 'Write-Output "free: $((Get-PSDrive C).Free)"'
+```
+
+Over SMB and Windows SSH, commands are limited to 8,191 characters after quoting. Use a script for anything longer.
+
 #### File Upload
 
 Use `--upload SOURCE DEST` to copy files or directories from your machine to the remote host(s). Supported with WinRM, SMB, and SSH. SMB uses the administrative C$ share by default and is typically faster for Windows targets.

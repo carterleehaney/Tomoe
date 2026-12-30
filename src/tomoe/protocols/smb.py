@@ -22,7 +22,7 @@ from pypsexec.client import Client
 from pypsexec.exceptions import SCMRException
 from smbprotocol.exceptions import SMBAuthenticationError, SMBOSError, SMBResponseException
 
-from tomoe import paths
+from tomoe import paths, powershell
 from tomoe.errors import AuthenticationError, ConnectionFailed
 from tomoe.models import Execute
 from tomoe.protocols.base import RemoteTree, Session, combine_output
@@ -157,9 +157,9 @@ class SMBSession(Session):
 
     def _powershell(self, expression: str) -> tuple[str, str]:
         # cmd.exe closes stdin, and the explicit exit makes PowerShell terminate.
-        return "cmd.exe", (
-            f"/c {POWERSHELL} -NoProfile -NonInteractive -ExecutionPolicy Bypass "
-            f'-Command "{expression}; [System.Environment]::Exit($LASTEXITCODE)" < NUL 2>&1'
+        arguments = powershell.arguments(f"{expression}; [System.Environment]::Exit($LASTEXITCODE)")
+        return "cmd.exe", powershell.check_length(
+            f"/c {POWERSHELL} -NoProfile -NonInteractive -ExecutionPolicy Bypass {arguments} < NUL 2>&1"
         )
 
     def _run(self, client: Client, executable: str, arguments: str) -> tuple[bytes | None, bytes | None, int]:

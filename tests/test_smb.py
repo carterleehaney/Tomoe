@@ -1,6 +1,7 @@
 """SMB execution against a fake PsExec client. File copies are covered by the
 shared transfer tests and, over a real server, by the integration tests."""
 
+import base64
 import threading
 from types import SimpleNamespace
 
@@ -120,6 +121,12 @@ def test_command_lines(client):
     assert client.last.commands == ["/c dir C:\\"]
     execute(Execute(command="Get-Date"))
     assert '-Command "Get-Date; [System.Environment]::Exit($LASTEXITCODE)" < NUL 2>&1' in client.last.commands[0]
+
+
+def test_script_arguments_keep_their_quotes(client, share):
+    execute(Execute(script="s.ps1", args='-Command "whoami /all"'))
+    encoded = client.last.commands[0].split("-EncodedCommand ")[1].split()[0]
+    assert '-Command "whoami /all";' in base64.b64decode(encoded).decode("utf-16-le")
 
 
 def test_connection_settings(client):
