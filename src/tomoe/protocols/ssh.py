@@ -150,11 +150,12 @@ class SSHSession(Session):
         exit_code = stdout.channel.recv_exit_status()
         log.info("%s: exit code %s", self.host, exit_code)
 
-        stderr = combine_output(None, raw_stderr)
+        clean = str if self.target_os == paths.LINUX else powershell.readable
+        stderr = combine_output(None, raw_stderr, clean)
         if "is not recognized" in stderr or "cannot be loaded" in stderr:
             return Outcome(f"ERROR: {stderr}", exit_code)
         outcome = "Command failed with" if exit_code else "Command executed with"
-        output = combine_output(raw_stdout, raw_stderr) or f"{outcome} exit code {exit_code}"
+        output = combine_output(raw_stdout, raw_stderr, clean) or f"{outcome} exit code {exit_code}"
         return Outcome(output, exit_code)
 
     def _drain(self, channel: paramiko.Channel) -> tuple[bytes, bytes]:

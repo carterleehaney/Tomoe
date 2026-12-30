@@ -130,7 +130,13 @@ def test_failing_command(executor):
     native = "cmd /c exit 1" if executor.windows else "exit 1"
     assert "    before\n" in fails(*executor.auth, "-c", f"echo before; {native}")
     if executor.windows:
-        fails(*executor.auth, "-c", "Get-Item C:\\does-not-exist")
+        # The double quotes make every protocol take its encoded route as well.
+        for command in ("Get-Item C:\\does-not-exist", 'Write-Warning "care"; Get-Item "C:\\does-not-exist"'):
+            output = fails(*executor.auth, "-c", command)
+            assert "Cannot find path" in output
+            assert "CLIXML" not in output
+            assert "<Objs" not in output
+        assert "WARNING: care" in output
 
 
 def test_exit_code_is_the_remote_one(executor):

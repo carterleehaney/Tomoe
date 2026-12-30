@@ -31,8 +31,35 @@ def test_real_powershell_runs_an_encoded_command():
         [PWSH, "-NoProfile", "-NonInteractive", *arguments], capture_output=True, text=True, check=False
     )
     assert process.stdout.startswith("a  b")
-    assert "plain error" in process.stderr
-    assert "CLIXML" not in process.stderr
+    output = powershell.readable(process.stderr)
+    assert "plain error" in output
+    assert "bad" in output
+    assert "CLIXML" not in output
+    assert "<Objs" not in output
+
+
+CLIXML = (
+    '<Objs Version="1.1.0.1" xmlns="http://schemas.microsoft.com/powershell/2004/04">'
+    '<Obj S="progress" RefId="0"><MS><PR N="Record"><AV>Preparing modules for first use.</AV></PR></MS></Obj>{}</Objs>'
+)
+
+
+@pytest.mark.parametrize(
+    ("output", "expected"),
+    [
+        ("#< CLIXML\nhello\n" + CLIXML.format(""), "hello\n"),
+        (
+            "plain\n#< CLIXML\nnative\n" + CLIXML.format('<S S="Error">a &lt; b_x000D__x000A_</S>'),
+            "x\ny\na < b\n",
+        ),
+        ("#< CLIXML\n" + CLIXML.format('<S S="warning">careful</S>'), "WARNING: careful\n"),
+        ("#< CLIXML\n<Objs broken</Objs>", "<Objs broken</Objs>"),
+        ("see <Objs a='1'></Objs>", "see <Objs a='1'></Objs>"),  # the user's own XML
+    ],
+)
+def test_clixml_becomes_text(output, expected):
+    """Regression: Windows PowerShell 5.1 added '#< CLIXML' to the output of encoded commands."""
+    assert powershell.readable(output) == expected
 
 
 @pytest.mark.skipif(PWSH is None, reason="PowerShell is not installed")

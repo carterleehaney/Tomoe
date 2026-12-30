@@ -136,7 +136,8 @@ class SMBSession(Session):
             if _powershell_missing(stdout):
                 log.info("%s: full PowerShell path not found, retrying with powershell.exe", self.host)
                 stdout, stderr, code = self._run(client, executable, arguments.replace(POWERSHELL, "powershell.exe"))
-            return Outcome(combine_output(stdout, stderr) or f"Command executed with return code: {code}", code)
+            clean = powershell.readable if self.options.shell == "powershell" else str
+            return Outcome(combine_output(stdout, stderr, clean) or f"Command executed with return code: {code}", code)
         finally:
             if self.cancelled.is_set():
                 self.report("Shutdown requested, starting SMB cleanup...")

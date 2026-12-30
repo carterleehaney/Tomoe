@@ -201,9 +201,10 @@ class Session(ABC):
         return message
 
 
-def combine_output(stdout: bytes | None, stderr: bytes | None) -> str:
+def combine_output(stdout: bytes | None, stderr: bytes | None, clean: Callable[[str], str] = str) -> str:
     """Decode and join both streams, stdout first, with Unix line endings."""
     streams = (
-        (stream or b"").decode("utf-8", errors="replace").replace("\r", "").strip() for stream in (stdout, stderr)
+        clean((stream or b"").decode("utf-8", errors="replace").replace("\r", "")).strip()
+        for stream in (stdout, stderr)
     )
     return "\n".join(filter(None, streams))
