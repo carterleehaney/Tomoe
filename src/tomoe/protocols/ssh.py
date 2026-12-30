@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import logging
 import os
+import shlex
 import stat
 import time
 import uuid
+from contextlib import suppress
 
 import paramiko
 
@@ -111,10 +113,35 @@ class SSHSession(Session):
         except Exception as exc:
             log.warning("Could not remove %s from %s: %s", remote_script, self.host, exc)
 
+    def _sudo(self, command: str) -> tuple[str, str | None]:
+        """Wrap a command in sudo. Returns it with the password to send, if any.
+
+        The password goes over stdin, never on a command line that other users
+        could see in the process list. sudo leaves it unread when it needs no
+        password, so the command itself gets an empty stdin; otherwise it could
+        read, print, or store the password.
+        """
+        password = self.options.sudo_password
+        if password is None:
+            password = self.credential.password
+        inner = shlex.quote(f"exec </dev/null\n{command}")
+        if password is None:
+            return f"sudo -n -- bash -c {inner}", None
+        return f"sudo -S -p '' -- bash -c {inner}", password
+
     def _run(self, command: str) -> Outcome:
         log.info("Executing on %s: %s", self.host, command)
         self.report("Executing...")
-        _, stdout, _ = self._connection.exec_command(command)
+        password = None
+        if self.options.sudo:
+            command, password = self._sudo(command)
+        stdin, stdout, _ = self._connection.exec_command(command)
+        if password is not None:
+            # If sudo already exited, its own error is more useful than ours.
+            with suppress(OSError):
+                stdin.write(password + "\n")
+                stdin.flush()
+                stdin.channel.shutdown_write()  # so a wrong password fails instead of prompting again
         raw_stdout, raw_stderr = self._drain(stdout.channel)
         exit_code = stdout.channel.recv_exit_status()
         log.info("%s: exit code %s", self.host, exit_code)

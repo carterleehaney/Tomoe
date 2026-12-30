@@ -5,6 +5,7 @@
   TOMOE_IT_<PROTOCOL>_USER      required
   TOMOE_IT_<PROTOCOL>_PASSWORD  omit for SSH key auth
   TOMOE_IT_<PROTOCOL>_OS        ssh only: windows (default) or linux
+  TOMOE_IT_SUDO_PASSWORD        ssh only: sudo password of the login user
   TOMOE_IT_SMB_EXEC             set to 0 for Samba, which cannot run commands
 
 A protocol that is listed but not configured fails instead of being skipped.
@@ -114,6 +115,22 @@ def test_script_with_arguments(executor, tmp_path):
     script = tmp_path / ("hello.ps1" if executor.windows else "hello.sh")
     script.write_text('param($a, $b) "$b then $a"' if executor.windows else 'echo "$2 then $1"\n')
     assert "    two then one\n" in succeeds(*executor.auth, "-s", script, "-a=one two")
+
+
+def test_sudo(target, tmp_path):
+    """Needs TOMOE_IT_SUDO_PASSWORD: a login user whose sudo asks for that password."""
+    password = os.environ.get("TOMOE_IT_SUDO_PASSWORD")
+    if target.name != "ssh" or target.windows or password is None:
+        pytest.skip("no sudo password configured")
+    sudo = [*target.auth, "--sudo", "--sudo-password"]
+    script = tmp_path / "who.sh"
+    script.write_text('echo "$(id -un) $1"; cat\n')
+    assert "    root ok\n" in succeeds(*sudo, password, "-s", script, "-a=ok")
+    output = succeeds(*sudo, password, "-c", "id -un; cat; ps -eo args")
+    assert "    root\n" in output
+    # This test's own local process has the password in argv; sudo must not.
+    assert not [line for line in output.splitlines() if "sudo -S" in line and password in line and "tomoe" not in line]
+    assert "incorrect password" in fails(*sudo, "wrong", "-c", "id -un").lower()
 
 
 def test_directory_round_trip(target, tree, tmp_path):

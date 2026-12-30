@@ -54,6 +54,8 @@ def test_command(run, protocol):
 
 def test_protocol_options(run):
     assert run("ssh", "h", *LOGIN, "-c", "x", "--os", "linux")[1].options.target_os == "linux"
+    options = run("ssh", "h", *LOGIN, "-c", "x", "--os", "linux", "--sudo", "--sudo-password", "s")[1].options
+    assert (options.sudo, options.sudo_password) == (True, "s")
     options = run("smb", "h", *LOGIN, "-c", "x", "--shell", "cmd", "--no-encrypt")[1].options
     assert (options.shell, options.encrypt) == ("cmd", False)
 
@@ -100,6 +102,10 @@ def test_output_directory(run, tmp_path):
         (["ssh", "h", *LOGIN, "--upload", "/no/such/file", "y"], "local source not found"),
         (["ssh", "h", *LOGIN, "--download", "y", "/no/such/dir/y"], "parent directory not found"),
         (["ssh", "h", *LOGIN, "-s", "/no/such/script"], "local script not found"),
+        (["ssh", "h", *LOGIN, "-c", "x", "--sudo"], "--sudo requires --os linux"),
+        (["ssh", "h", *LOGIN, "--os", "linux", "--upload", ".", "y", "--sudo"], "only applies to --command"),
+        (["ssh", "h", *LOGIN, "--os", "linux", "-c", "x", "--sudo-password", "y"], "requires --sudo"),
+        (["smb", "h", *LOGIN, "-c", "x", "--sudo"], "unrecognized arguments"),
         (["winrm", "h", *LOGIN, "-i", "-c", "x"], "--interactive cannot be combined"),
         (["winrm", "h", *LOGIN, "-i", "--json"], "--interactive cannot be combined with --json"),
         (["winrm", "10.0.0.1-2", *LOGIN, "-i"], "requires a single target host"),
