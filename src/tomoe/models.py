@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import ClassVar, Literal
 
 Status = Literal["pending", "trying", "success", "failed"]
@@ -31,6 +31,8 @@ class Options:
     target_os: str = "windows"
     shell: str = "powershell"
     encrypt: bool = True
+    sudo: bool = False
+    sudo_password: str | None = field(default=None, repr=False)
 
 
 @dataclass(frozen=True)

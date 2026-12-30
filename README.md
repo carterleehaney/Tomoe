@@ -150,6 +150,16 @@ tomoe winrm .\Credentials\hosts -u .\Credentials\usernames -p .\Credentials\pass
     essos\administrator
 ```
 
+#### Running as Root on Linux
+
+Add `--sudo` to run an SSH command or script as root:
+
+```
+tomoe ssh hosts -u admin -p passwords --os linux --sudo -c "systemctl restart nginx"
+```
+
+The login password is used for sudo, or pass a different one with `--sudo-password`. With key auth and no `--sudo-password`, sudo must not require a password. The password is sent over the encrypted connection's stdin and never appears in the remote process list. The command runs with an empty stdin.
+
 #### File Upload
 
 Use `--upload SOURCE DEST` to copy files or directories from your machine to the remote host(s). Supported with WinRM, SMB, and SSH. SMB uses the administrative C$ share by default and is typically faster for Windows targets.

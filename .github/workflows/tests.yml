@@ -80,6 +80,11 @@ jobs:
           cat ~/.ssh/id_ed25519.pub >> ~/.ssh/authorized_keys
           chmod 600 ~/.ssh/authorized_keys
           sudo systemctl restart ssh
+          # Hosted runners have passwordless sudo, so test with a user that must type one.
+          sudo useradd -m -s /bin/bash -G sudo tomoeit
+          echo 'tomoeit:tomoe-it' | sudo chpasswd
+          sudo install -d -o tomoeit -m 700 ~tomoeit/.ssh
+          sudo install -o tomoeit -m 600 ~/.ssh/id_ed25519.pub ~tomoeit/.ssh/authorized_keys
           sudo mkdir -p /srv/c/Windows/Temp
           sudo tee /etc/samba/smb.conf <<'EOF'
           [global]
@@ -91,12 +96,13 @@ jobs:
           EOF
           printf 'tomoe-it\ntomoe-it\n' | sudo smbpasswd -s -a "$USER"
           sudo systemctl restart smbd
-          echo "TOMOE_IT_SSH_USER=$USER" >> "$GITHUB_ENV"
+          echo "TOMOE_IT_SSH_USER=tomoeit" >> "$GITHUB_ENV"
           echo "TOMOE_IT_SMB_USER=$USER" >> "$GITHUB_ENV"
       - run: pytest -m integration -rs
         env:
           TOMOE_IT_PROTOCOLS: ssh smb
           TOMOE_IT_SSH_OS: linux
+          TOMOE_IT_SUDO_PASSWORD: tomoe-it
           TOMOE_IT_SMB_PASSWORD: tomoe-it
           TOMOE_IT_SMB_EXEC: "0"
 

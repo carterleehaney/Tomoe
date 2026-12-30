@@ -107,7 +107,7 @@ def build_parser() -> argparse.ArgumentParser:
         default=True,
         help="disable SMB encryption (encryption is enabled by default)",
     )
-    smb_parser.set_defaults(target_os="windows", interactive=False)
+    smb_parser.set_defaults(sudo=False, sudo_password=None, target_os="windows", interactive=False)
 
     winrm_parser = subparsers.add_parser("winrm", parents=[shared], help="WinRM remote execution (PowerShell)")
     winrm_parser.add_argument(
@@ -119,7 +119,7 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="drop into an interactive PowerShell session on the remote host (single host only)",
     )
-    winrm_parser.set_defaults(target_os="windows", shell="powershell", encrypt=True)
+    winrm_parser.set_defaults(sudo=False, sudo_password=None, target_os="windows", shell="powershell", encrypt=True)
 
     ssh_parser = subparsers.add_parser("ssh", parents=[shared], help="SSH remote execution (Windows or Linux targets)")
     ssh_parser.add_argument(
@@ -136,6 +136,13 @@ def build_parser() -> argparse.ArgumentParser:
         dest="target_os",
         help="target host OS (default: windows)",
     )
+    ssh_parser.add_argument(
+        "--sudo", action="store_true", help="run the command or script as root with sudo (requires --os linux)"
+    )
+    ssh_parser.add_argument(
+        "--sudo-password",
+        help="password for sudo (default: the login password; with key auth, passwordless sudo is expected)",
+    )
     ssh_parser.set_defaults(shell="powershell", encrypt=True, interactive=False)
 
     return parser
@@ -148,6 +155,12 @@ def parse_operation(parser: argparse.ArgumentParser, args: argparse.Namespace) -
         if executing or args.upload or args.download:
             parser.error("--interactive cannot be combined with --command, --script, --upload, or --download")
         return None
+    if args.sudo_password is not None and not args.sudo:
+        parser.error("--sudo-password requires --sudo")
+    if args.sudo and args.target_os != "linux":
+        parser.error("--sudo requires --os linux")
+    if args.sudo and not executing:
+        parser.error("--sudo only applies to --command and --script")
     if args.upload:
         if executing:
             parser.error("--upload cannot be used with --script or --command")
@@ -234,7 +247,13 @@ def main() -> None:
         protocol=PROTOCOLS[args.protocol],
         credentials=credentials,
         operation=operation,
-        options=Options(target_os=args.target_os, shell=args.shell, encrypt=args.encrypt),
+        options=Options(
+            target_os=args.target_os,
+            shell=args.shell,
+            encrypt=args.encrypt,
+            sudo=args.sudo,
+            sudo_password=args.sudo_password,
+        ),
     )
     view = ProgressView(hosts, console, show_failures=args.show_failures or args.verbose)
     results = run_hosts(hosts, job, view, max_workers=args.threads)
