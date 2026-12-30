@@ -2,6 +2,7 @@
 integration tests."""
 
 import subprocess
+import sys
 
 import pytest
 
@@ -26,6 +27,7 @@ def test_password_goes_to_stdin_only(login, sudo_password, sent):
     assert command.startswith("sudo -n " if sent is None else "sudo -S ")
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="runs the remote Linux command locally, which needs bash")
 def test_command_survives_quoting_and_cannot_read_the_password():
     """Runs the wrapped command for real, minus sudo itself."""
     command, password = sudo('echo "it\'s $((1+1))" | tr a-z A-Z; cat; echo end')

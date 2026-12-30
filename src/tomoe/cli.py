@@ -105,9 +105,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     subparsers = parser.add_subparsers(dest="protocol", required=True, metavar="{smb,winrm,ssh}")
 
-    smb_parser = subparsers.add_parser(
-        "smb", parents=[shared], help="SMB/PsExec remote execution (runs as NT AUTHORITY\\SYSTEM)"
-    )
+    smb_parser = subparsers.add_parser("smb", parents=[shared], help="SMB/PsExec remote execution (PowerShell or cmd)")
     smb_parser.add_argument(
         "-p", "--password", required=True, help="password or path to file with passwords (one per line)"
     )

@@ -140,9 +140,9 @@ class WinRMSession(Session):
         A native program's code wins. Otherwise any error record means failure,
         except those that merely wrap a native program's stderr.
         """
-        native = self._query("$global:LASTEXITCODE")
-        if native and int(native[0]):
-            return int(native[0])
+        native = self._query("[int]$global:LASTEXITCODE")  # null until a program ran
+        if code := int(native[0]):
+            return code
         failed = any("NativeCommandError" not in str(getattr(error, "fq_error", "")) for error in ps.streams.error)
         return 1 if ps.had_errors or failed else 0
 

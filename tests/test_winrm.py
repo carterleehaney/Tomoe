@@ -49,6 +49,7 @@ def host(monkeypatch):
 
         def invoke(self):
             host.scripts.append(self.script)
+            self.output = [0] if "LASTEXITCODE" in self.script else []
             for pattern, reply in host.replies.items():
                 if re.search(pattern, self.script):
                     if isinstance(reply, BaseException):
@@ -87,7 +88,6 @@ def test_all_streams_are_returned_in_order(host):
 @pytest.mark.parametrize(
     ("native", "errors", "code"),
     [
-        ([None], [], 0),
         ([3], [], 3),
         ([0], ["cmdlet failed"], 1),
         ([0], [SimpleNamespace(fq_error="NativeCommandError")], 0),  # a program that logs to stderr

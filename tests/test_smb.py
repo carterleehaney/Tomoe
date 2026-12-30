@@ -10,6 +10,7 @@ from pypsexec.exceptions import SCMRException
 from smbprotocol.exceptions import SMB2ErrorResponse, SMBAuthenticationError, SMBOSError, SMBResponseException
 from smbprotocol.header import SMB2HeaderResponse
 
+from tomoe import powershell
 from tomoe.errors import AuthenticationError, Cancelled, ConnectionFailed
 from tomoe.models import Credential, Execute, Options, Outcome
 from tomoe.protocols import smb
@@ -120,7 +121,7 @@ def test_command_lines(client):
     execute(Execute(command="dir C:\\"), shell="cmd")
     assert client.last.commands == ["/c dir C:\\"]
     execute(Execute(command="Get-Date"))
-    assert f'-Command "Get-Date; {smb.EXIT}" < NUL 2>&1' in client.last.commands[0]
+    assert f'-Command "Get-Date; {powershell.EXIT}" < NUL 2>&1' in client.last.commands[0]
 
 
 def test_script_arguments_keep_their_quotes(client, share):

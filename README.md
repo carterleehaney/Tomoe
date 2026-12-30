@@ -71,7 +71,7 @@ Tomoe is a python utility for remote administration over multiple protocols in c
 
 positional arguments:
   {smb,winrm,ssh}
-    smb            SMB/PsExec remote execution (runs as NT AUTHORITY\SYSTEM)
+    smb            SMB/PsExec remote execution (PowerShell or cmd)
     winrm          WinRM remote execution (PowerShell)
     ssh            SSH remote execution (Windows or Linux targets)
 
@@ -123,7 +123,7 @@ tomoe winrm 192.168.56.10-25 -u admin -p password --command "whoami"
 #### Protocols
 
 - **WinRM** — Remote PowerShell; commands and scripts run in the context of the authenticated user. Use `-i` for an interactive session on a single host, with built-in `upload <local>` and `download <remote>` commands.
-- **SMB** — PsExec-style execution; commands and scripts run as `NT Authority\SYSTEM`. Supports `--shell powershell|cmd`. SMB encryption is required for commands and file transfers; use `--no-encrypt` for hosts that don't support it.
+- **SMB** — PsExec-style execution; commands and scripts run as the login user, who must be an administrator. Supports `--shell powershell|cmd`. SMB encryption is required for commands and file transfers; use `--no-encrypt` for hosts that don't support it.
 - **SSH** — Remote shell and file transfer for Windows or Linux (`--os windows|linux`). Uses Paramiko; PowerShell on Windows, bash on Linux.
 
 #### Ports and WinRM over HTTPS
@@ -139,15 +139,7 @@ tomoe ssh 127.0.0.1 --port 2222 -u admin --os linux -c "uptime"
 
 #### Command & Script Execution
 
-Tomoe supports command execution and script execution. When using the SMB protocol, commands and scripts run as `NT Authority\SYSTEM`.
-
-```PowerShell
-✓ 192.168.56.23 - Success (user: Administrator)
-Output:
-nt authority\system
-```
-
-When using the WinRM protocol option, commands and scripts run in the context of the current user.
+Tomoe supports command execution and script execution. Over every protocol, they run as the user you log in with.
 
 ```PowerShell
 ✓ 192.168.56.11 - Success (user: Administrator)
@@ -173,7 +165,7 @@ Commands can contain double quotes, line breaks, and characters such as `&` or `
 tomoe smb hosts -u admin -p passwords -c 'Write-Output "free: $((Get-PSDrive C).Free)"'
 ```
 
-Over SMB and Windows SSH, commands are limited to 8,191 characters after quoting. Use a script for anything longer.
+Windows limits a command line to 8,191 characters, and encoding a command makes it longer: about 3,000 characters fit over Windows SSH, or over SMB when the command contains double quotes. Use a script for anything longer.
 
 #### Exit Status
 

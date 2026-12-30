@@ -6,6 +6,10 @@ import base64
 
 # cmd.exe refuses longer command lines.
 MAX_COMMAND_LINE = 8191
+# Appended to a command so that its real exit code comes back. PowerShell alone
+# reduces it to 0 or 1. $LASTEXITCODE only covers native programs, so a failed
+# cmdlet counts as 1.
+EXIT = "[System.Environment]::Exit($(if ($? -or $LASTEXITCODE) { $LASTEXITCODE } else { 1 }))"
 
 
 def arguments(expression: str) -> str:
@@ -18,6 +22,11 @@ def arguments(expression: str) -> str:
     """
     if not any(character in expression for character in '"\r\n') and not expression.endswith("\\"):
         return f'-Command "{expression}"'
+    return encoded_arguments(expression)
+
+
+def encoded_arguments(expression: str) -> str:
+    """Like ``arguments``, but safe whichever shell parses the line."""
     encoded = base64.b64encode(expression.encode("utf-16-le")).decode("ascii")
     # Without an output format, encoded commands report errors as CLIXML.
     return f"-OutputFormat Text -EncodedCommand {encoded}"

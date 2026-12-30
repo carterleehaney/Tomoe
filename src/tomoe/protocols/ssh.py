@@ -88,9 +88,11 @@ class SSHSession(Session):
         if operation.script is None:
             command = operation.command or ""
             if self.target_os != paths.LINUX:
-                command = powershell.check_length(
-                    f"powershell.exe -NoProfile -NonInteractive {powershell.arguments(command)}"
-                )
+                # Always encoded: the server's default shell may be cmd.exe or
+                # PowerShell, and the latter would expand every $variable first.
+                log.info("PowerShell command for %s: %s", self.host, command)
+                arguments = powershell.encoded_arguments(f"{command}; {powershell.EXIT}")
+                command = powershell.check_length(f"powershell.exe -NoProfile -NonInteractive {arguments}")
             return self._run(command)
 
         name = f"tomoe_{uuid.uuid4().hex[:8]}"

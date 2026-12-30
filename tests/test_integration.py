@@ -15,6 +15,7 @@ A protocol that is listed but not configured fails instead of being skipped.
 
 import json
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -134,7 +135,15 @@ def test_failing_command(executor):
 
 def test_exit_code_is_the_remote_one(executor):
     command = "cmd /c exit 7" if executor.windows else "exit 7"
-    assert "Failed, exit code 7" in fails(*executor.auth, "-c", command)
+    assert "Exited with code 7." in fails(*executor.auth, "-c", command)
+
+
+def test_script_exit_code(executor, tmp_path):
+    if executor.name == "winrm":
+        pytest.skip("PowerShell Remoting does not report a script's exit code")
+    script = tmp_path / ("fail.ps1" if executor.windows else "fail.sh")
+    script.write_text("exit 5\n")
+    assert "Exited with code 5." in fails(*executor.auth, "-s", script)
 
 
 def test_several_hosts_with_output_files(executor, tmp_path):
@@ -187,7 +196,8 @@ def test_sudo(target, tmp_path):
     assert "    root\n" in output
     # This test's own local process has the password in argv; sudo must not.
     assert not [line for line in output.splitlines() if "sudo -S" in line and password in line and "tomoe" not in line]
-    assert "incorrect password" in fails(*sudo, "wrong", "-c", "id -un").lower()
+    # The first wording is sudo's, the second sudo-rs's (Ubuntu 25.10 and later).
+    assert re.search("incorrect password|authentication required", fails(*sudo, "wrong", "-c", "id -un").lower())
 
 
 def test_sudo_uses_the_login_password(target):
@@ -204,7 +214,8 @@ def test_sudo_without_a_password(target):
         pytest.skip("no passwordless sudo user configured")
     assert "    root\n" in succeeds("ssh", "127.0.0.1", "-u", user, "--os", "linux", "--sudo", "-c", "id -un")
     # The usual login user must type a password, so sudo has to refuse right away.
-    assert "password is required" in fails(*target.login, "--sudo", "-c", "id -un")
+    refusal = fails(*target.login, "--sudo", "-c", "id -un")
+    assert re.search("password is required|authentication is required", refusal)
 
 
 def test_unencrypted_smb(target, tmp_path):
@@ -228,10 +239,9 @@ def test_smb_cmd_shell(executor, tmp_path):
     assert "Failed, exit code 5" in fails(*cmd, "-s", script, "-a=one two 5")
 
 
-def test_smb_runs_as_system(executor):
-    if executor.name != "smb":
-        pytest.skip("SMB only")
-    assert "nt authority\\system" in succeeds(*executor.auth, "-c", "whoami").lower()
+def test_runs_as_the_login_user(executor):
+    output = succeeds(*executor.auth, "-c", "whoami")
+    assert re.search(rf"^    (\S+\\)?{executor.login[3]}$", output, re.MULTILINE | re.IGNORECASE), output
 
 
 def test_winrm_over_https(target, tmp_path):

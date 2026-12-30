@@ -1,6 +1,6 @@
 """SMB protocol: PsExec-style execution (pypsexec) and file copies (smbclient).
 
-Commands run as ``NT AUTHORITY\\SYSTEM``. Files go through the administrative
+Commands run as the login user. Files go through the administrative
 share for the drive, so ``C:\\Temp\\x`` becomes ``\\\\host\\C$\\Temp\\x``.
 """
 
@@ -35,8 +35,6 @@ CONNECT_TIMEOUT = 30
 COPY_CHUNK = 1024 * 1024
 POLL_INTERVAL = 0.25
 POWERSHELL = r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"
-# $LASTEXITCODE only covers native programs, so a failed cmdlet counts as 1.
-EXIT = "[System.Environment]::Exit($(if ($? -or $LASTEXITCODE) { $LASTEXITCODE } else { 1 }))"
 SCRIPT_TYPES = {"powershell": (".ps1",), "cmd": (".bat", ".cmd")}
 
 ERROR_ACCESS_DENIED = 5
@@ -159,7 +157,7 @@ class SMBSession(Session):
 
     def _powershell(self, expression: str) -> tuple[str, str]:
         # cmd.exe closes stdin, and the explicit exit makes PowerShell terminate.
-        arguments = powershell.arguments(f"{expression}; {EXIT}")
+        arguments = powershell.arguments(f"{expression}; {powershell.EXIT}")
         return "cmd.exe", powershell.check_length(
             f"/c {POWERSHELL} -NoProfile -NonInteractive -ExecutionPolicy Bypass {arguments} < NUL 2>&1"
         )
