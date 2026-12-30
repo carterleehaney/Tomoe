@@ -1,100 +1,54 @@
-"""Layer 1 -- target parsing/expansion logic. Runner-OS independent."""
-import textwrap
-
 import pytest
 
-import tomoe
+from tomoe.targets import expand_target, read_entries, read_text, resolve_targets
 
 
-class TestExpandTarget:
-    def test_single_ip_passthrough(self):
-        assert tomoe.expand_target("192.168.1.10") == ["192.168.1.10"]
-
-    def test_hostname_passthrough(self):
-        assert tomoe.expand_target("server.example.com") == ["server.example.com"]
-
-    def test_cidr_24_expands_to_254_usable_hosts(self):
-        hosts = tomoe.expand_target("192.168.1.0/24")
-        assert len(hosts) == 254
-        assert hosts[0] == "192.168.1.1"
-        assert hosts[-1] == "192.168.1.254"
-        # Network and broadcast addresses are excluded.
-        assert "192.168.1.0" not in hosts
-        assert "192.168.1.255" not in hosts
-
-    def test_cidr_25_and_26_supported(self):
-        assert len(tomoe.expand_target("10.0.0.0/25")) == 126
-        assert len(tomoe.expand_target("10.0.0.0/26")) == 62
-
-    def test_cidr_23_rejected(self):
-        with pytest.raises(ValueError):
-            tomoe.expand_target("192.168.0.0/23")
-
-    def test_cidr_ipv6_rejected(self):
-        with pytest.raises(ValueError):
-            tomoe.expand_target("2001:db8::/120")
-
-    def test_dash_range_expands_inclusive(self):
-        hosts = tomoe.expand_target("192.168.1.10-13")
-        assert hosts == [
-            "192.168.1.10",
-            "192.168.1.11",
-            "192.168.1.12",
-            "192.168.1.13",
-        ]
-
-    def test_dash_range_single(self):
-        assert tomoe.expand_target("10.0.0.5-5") == ["10.0.0.5"]
-
-    def test_reversed_range_treated_as_literal(self):
-        # start > end is not a valid range; fall back to literal.
-        assert tomoe.expand_target("192.168.1.50-10") == ["192.168.1.50-10"]
-
-    def test_hostname_with_dash_is_literal(self):
-        # A dash that is not a last-octet range must not be mangled.
-        assert tomoe.expand_target("web-01.example.com") == ["web-01.example.com"]
+@pytest.mark.parametrize(
+    ("value", "first", "last", "count"),
+    [
+        ("192.168.1.0/24", "192.168.1.1", "192.168.1.254", 254),
+        ("10.0.0.0/25", "10.0.0.1", "10.0.0.126", 126),
+        ("10.0.0.77/26", "10.0.0.65", "10.0.0.126", 62),
+        ("192.168.1.10-13", "192.168.1.10", "192.168.1.13", 4),
+        ("10.0.0.5-5", "10.0.0.5", "10.0.0.5", 1),
+    ],
+)
+def test_expansion(value, first, last, count):
+    hosts = expand_target(value)
+    assert (hosts[0], hosts[-1], len(hosts)) == (first, last, count)
 
 
-class TestParseTargetOrFile:
-    def test_literal_value_when_not_a_file(self):
-        assert tomoe.parse_target_or_file("admin", expand_entries=False) == ["admin"]
+@pytest.mark.parametrize("value", ["192.168.0.0/23", "10.0.0.0/27", "2001:db8::/120", "nonsense/24"])
+def test_unsupported_networks_are_rejected(value):
+    with pytest.raises(ValueError):
+        expand_target(value)
 
-    def test_reads_file_lines(self, tmp_path):
-        f = tmp_path / "users.txt"
-        f.write_text("alice\nbob\ncarol\n")
-        assert tomoe.parse_target_or_file(str(f), expand_entries=False) == [
-            "alice",
-            "bob",
-            "carol",
-        ]
 
-    def test_strips_whitespace_and_blank_lines(self, tmp_path):
-        f = tmp_path / "users.txt"
-        f.write_text(textwrap.dedent(
-            """
-            alice
+@pytest.mark.parametrize(
+    "value",
+    ["192.168.1.10", "server.example.com", "web-01.example.com", "db.prod-2", "192.168.1.50-10", "192.168.1.1-256"],
+)
+def test_everything_else_is_literal(value):
+    assert expand_target(value) == [value]
 
-              bob
-            \t
-            carol
-            """
-        ))
-        assert tomoe.parse_target_or_file(str(f), expand_entries=False) == [
-            "alice",
-            "bob",
-            "carol",
-        ]
 
-    def test_expands_cidr_entries_in_file(self, tmp_path):
-        f = tmp_path / "hosts.txt"
-        f.write_text("10.0.0.0/26\n192.168.1.5\n")
-        hosts = tomoe.parse_target_or_file(str(f), expand_entries=True)
-        assert len(hosts) == 62 + 1
-        assert "192.168.1.5" in hosts
+def test_resolve_targets_expands_a_file_and_drops_duplicates(tmp_path):
+    """Regression: a host listed twice made the run wait forever."""
+    hosts = tmp_path / "hosts"
+    hosts.write_text("10.0.0.2\n\n  10.0.0.1-3  \nweb\nweb\n")
+    assert resolve_targets(str(hosts)) == ["10.0.0.2", "10.0.0.1", "10.0.0.3", "web"]
 
-    def test_no_expand_leaves_entries_literal(self, tmp_path):
-        f = tmp_path / "hosts.txt"
-        f.write_text("10.0.0.0/26\n")
-        assert tomoe.parse_target_or_file(str(f), expand_entries=False) == [
-            "10.0.0.0/26"
-        ]
+
+def test_credentials_are_not_expanded(tmp_path):
+    passwords = tmp_path / "passwords"
+    passwords.write_text("10.0.0.0/24\n10.0.0.1-3\n")
+    assert read_entries(str(passwords)) == ["10.0.0.0/24", "10.0.0.1-3"]
+    assert read_entries("10.0.0.1-3") == ["10.0.0.1-3"]
+
+
+@pytest.mark.parametrize("encoding", ["utf-8", "utf-8-sig", "utf-16"])
+def test_files_saved_by_windows_tools_read_cleanly(tmp_path, encoding):
+    """Regression: a BOM became part of the first username."""
+    path = tmp_path / "users"
+    path.write_text("jürgen\nadmin\n", encoding=encoding)
+    assert read_text(str(path)).splitlines() == ["jürgen", "admin"]

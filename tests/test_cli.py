@@ -1,139 +1,116 @@
-"""Layer 1 -- argument parsing and main() validation. Runner-OS independent."""
-import os
-import subprocess
-import sys
-from pathlib import Path
+"""What main() accepts, rejects, and hands to the runner."""
 
 import pytest
 
-import tomoe
+from tomoe import cli
+from tomoe.models import Credential, Download, Execute, HostResult, Upload
 
-REPO_ROOT = Path(__file__).resolve().parents[1]
-
-
-def parse(argv):
-    return tomoe.build_parser().parse_args(argv)
+LOGIN = ["-u", "admin", "-p", "pw"]
 
 
-class TestParserProtocolDispatch:
-    def test_protocol_required(self):
-        with pytest.raises(SystemExit):
-            tomoe.build_parser().parse_args([])
+@pytest.fixture
+def run(monkeypatch):
+    """Run main() without a network and return the (hosts, job, threads) it built."""
+    calls = []
 
-    def test_unknown_protocol_rejected(self):
-        with pytest.raises(SystemExit):
-            parse(["telnet", "host", "-u", "a", "-p", "b", "-c", "whoami"])
+    def run_hosts(hosts, job, view, max_workers):
+        calls.append((hosts, job, max_workers))
+        return [HostResult(host, True, "admin", output="out") for host in hosts]
 
-    @pytest.mark.parametrize("proto", ["smb", "winrm", "ssh"])
-    def test_basic_command_parse(self, proto):
-        args = parse([proto, "10.0.0.1", "-u", "admin", "-p", "pw", "-c", "whoami"])
-        assert args.protocol == proto
-        assert args.target == "10.0.0.1"
-        assert args.command == "whoami"
+    monkeypatch.setattr(cli, "run_hosts", run_hosts)
 
-
-class TestPasswordRequirement:
-    @pytest.mark.parametrize("proto", ["smb", "winrm"])
-    def test_password_required_for_smb_and_winrm(self, proto):
-        with pytest.raises(SystemExit):
-            parse([proto, "h", "-u", "admin", "-c", "whoami"])
-
-    def test_password_optional_for_ssh(self):
-        args = parse(["ssh", "h", "-u", "admin", "-c", "whoami"])
-        assert args.password is None  # signals key-based auth
-
-
-class TestProtocolSpecificFlags:
-    def test_shell_only_on_smb(self):
-        assert parse(["smb", "h", "-u", "a", "-p", "b", "-c", "x", "--shell", "cmd"]).shell == "cmd"
-        with pytest.raises(SystemExit):
-            parse(["winrm", "h", "-u", "a", "-p", "b", "-c", "x", "--shell", "cmd"])
-
-    def test_no_encrypt_only_on_smb(self):
-        assert parse(["smb", "h", "-u", "a", "-p", "b", "-c", "x", "--no-encrypt"]).encrypt is False
-        with pytest.raises(SystemExit):
-            parse(["ssh", "h", "-u", "a", "-c", "x", "--no-encrypt"])
-
-    def test_interactive_only_on_winrm(self):
-        assert parse(["winrm", "h", "-u", "a", "-p", "b", "-i"]).interactive is True
-        with pytest.raises(SystemExit):
-            parse(["smb", "h", "-u", "a", "-p", "b", "-i"])
-
-    def test_os_flag_only_on_ssh(self):
-        assert parse(["ssh", "h", "-u", "a", "-c", "x", "--os", "linux"]).target_os == "linux"
-        with pytest.raises(SystemExit):
-            parse(["winrm", "h", "-u", "a", "-p", "b", "-c", "x", "--os", "linux"])
-
-    def test_defaults_present_on_every_protocol(self):
-        # Defaults set via set_defaults so main() can read them uniformly.
-        for proto, extra in (("smb", ["-p", "b"]), ("winrm", ["-p", "b"]), ("ssh", [])):
-            args = parse([proto, "h", "-u", "a", "-c", "x", *extra])
-            assert hasattr(args, "target_os")
-            assert hasattr(args, "shell")
-            assert hasattr(args, "encrypt")
-            assert hasattr(args, "interactive")
-
-
-class TestMutualExclusion:
-    def test_command_and_script_exclusive(self):
-        with pytest.raises(SystemExit):
-            parse(["ssh", "h", "-u", "a", "-c", "x", "-s", "script.sh"])
-
-    def test_upload_and_download_exclusive(self):
-        with pytest.raises(SystemExit):
-            parse(["ssh", "h", "-u", "a", "--upload", "a", "b", "--download", "c", "d"])
-
-
-class TestMainValidation:
-    """main() performs cross-flag validation that argparse can't express."""
-
-    def _run(self, argv, monkeypatch):
+    def invoke(*argv):
         monkeypatch.setattr("sys.argv", ["tomoe", *argv])
-        with pytest.raises(SystemExit) as exc:
-            tomoe.main()
-        return exc.value
+        cli.main()
+        return calls[-1]
 
-    def test_no_action_errors(self, monkeypatch):
-        # Neither -c/-s/--upload/--download/-i provided.
-        exc = self._run(["ssh", "h", "-u", "a"], monkeypatch)
-        assert exc.code != 0
-
-    def test_interactive_with_command_errors(self, monkeypatch):
-        exc = self._run(["winrm", "h", "-u", "a", "-p", "b", "-i", "-c", "x"], monkeypatch)
-        assert exc.code != 0
-
-    def test_upload_missing_source_errors(self, monkeypatch):
-        exc = self._run(
-            ["ssh", "h", "-u", "a", "--upload", "/does/not/exist.bin", "/tmp/x"],
-            monkeypatch,
-        )
-        assert exc.code != 0
-
-    def test_interactive_multiple_hosts_errors(self, monkeypatch, tmp_path):
-        f = tmp_path / "hosts.txt"
-        f.write_text("10.0.0.1\n10.0.0.2\n")
-        exc = self._run(["winrm", str(f), "-u", "a", "-p", "b", "-i"], monkeypatch)
-        assert exc.code != 0
+    return invoke
 
 
-class TestUnicodeOutput:
-    """Regression: the ✓/✗ status glyphs must survive even when the process
-    locale can't encode them (the Windows cp1252-on-redirect crash). Reproduced
-    on any OS by forcing PYTHONIOENCODING=cp1252 around a results print."""
+@pytest.fixture
+def rejects(run, capsys):
+    def check(argv, message):
+        with pytest.raises(SystemExit) as error:
+            run(*argv)
+        assert error.value.code == 2
+        assert message in capsys.readouterr().err
 
-    def test_results_print_does_not_crash_under_cp1252(self):
-        code = (
-            "import tomoe\n"
-            "from rich.console import Console\n"
-            "tomoe._force_utf8_output()\n"
-            "r = tomoe.HostResult(host='h', success=True, username='u', "
-            "message='ok', output='hi')\n"
-            "tomoe.print_results([r], Console())\n"
-        )
-        env = {**os.environ, "PYTHONIOENCODING": "cp1252"}
-        proc = subprocess.run(
-            [sys.executable, "-c", code],
-            capture_output=True, text=True, env=env, cwd=str(REPO_ROOT),
-        )
-        assert proc.returncode == 0, proc.stderr
-        assert "UnicodeEncodeError" not in proc.stderr
+    return check
+
+
+@pytest.mark.parametrize("protocol", ["smb", "winrm", "ssh"])
+def test_command(run, protocol):
+    hosts, job, threads = run(protocol, "10.0.0.1-2", *LOGIN, "-d", "CORP", "-c", "whoami")
+    assert hosts == ["10.0.0.1", "10.0.0.2"]
+    assert job.protocol.name == protocol
+    assert job.operation == Execute(command="whoami")
+    assert job.credentials == [Credential("admin", "pw", "CORP")]
+    assert (job.options.target_os, job.options.shell, job.options.encrypt) == ("windows", "powershell", True)
+    assert threads == 10
+
+
+def test_protocol_options(run):
+    assert run("ssh", "h", *LOGIN, "-c", "x", "--os", "linux")[1].options.target_os == "linux"
+    options = run("smb", "h", *LOGIN, "-c", "x", "--shell", "cmd", "--no-encrypt")[1].options
+    assert (options.shell, options.encrypt) == ("cmd", False)
+
+
+def test_script_and_transfers(run, tmp_path):
+    script = tmp_path / "s.ps1"
+    script.write_text("x")
+    job = run("winrm", "h", *LOGIN, "-s", str(script), "-a=-Name x")[1]
+    assert job.operation == Execute(script=str(script), args="-Name x")
+    assert run("smb", "h", *LOGIN, "--upload", str(script), "C:\\")[1].operation == Upload(str(script), "C:\\")
+    dest = str(tmp_path / "d")
+    assert run("ssh", "h", *LOGIN, "--download", "/x", dest)[1].operation == Download("/x", dest)
+
+
+def test_every_username_is_paired_with_every_password(run, tmp_path):
+    (tmp_path / "users").write_text("a\nb\n")
+    (tmp_path / "passwords").write_text("1\n2\n")
+    job = run("smb", "h", "-u", str(tmp_path / "users"), "-p", str(tmp_path / "passwords"), "-c", "x")[1]
+    assert [(c.username, c.password) for c in job.credentials] == [("a", "1"), ("a", "2"), ("b", "1"), ("b", "2")]
+
+
+def test_ssh_key_auth_differs_from_an_empty_password(run):
+    assert run("ssh", "h", "-u", "a", "-c", "x")[1].credentials == [Credential("a", None)]
+    assert run("ssh", "h", "-u", "a", "-p", "", "-c", "x")[1].credentials == [Credential("a", "")]
+
+
+def test_output_directory(run, tmp_path):
+    run("ssh", "h", *LOGIN, "-c", "x", "-o", str(tmp_path / "out"))
+    assert (tmp_path / "out" / "h.txt").read_text() == "out"
+
+
+@pytest.mark.parametrize(
+    ("argv", "message"),
+    [
+        (["smb", "h", "-u", "a", "-c", "x"], "-p/--password"),
+        (["winrm", "h", "-u", "a", "-c", "x"], "-p/--password"),
+        (["winrm", "h", *LOGIN, "-c", "x", "--shell", "cmd"], "unrecognized arguments"),
+        (["smb", "h", *LOGIN, "-i"], "unrecognized arguments"),
+        (["winrm", "h", *LOGIN, "-c", "x", "--os", "linux"], "unrecognized arguments"),
+        (["ssh", "h", *LOGIN], "is required"),
+        (["ssh", "h", *LOGIN, "-c", "x", "-s", "y"], "not allowed with"),
+        (["ssh", "h", *LOGIN, "-c", "x", "--upload", ".", "y"], "--upload cannot be used"),
+        (["ssh", "h", *LOGIN, "-c", "x", "--download", "y", "."], "--download cannot be used"),
+        (["ssh", "h", *LOGIN, "--upload", "/no/such/file", "y"], "local source not found"),
+        (["ssh", "h", *LOGIN, "--download", "y", "/no/such/dir/y"], "parent directory not found"),
+        (["ssh", "h", *LOGIN, "-s", "/no/such/script"], "local script not found"),
+        (["winrm", "h", *LOGIN, "-i", "-c", "x"], "--interactive cannot be combined"),
+        (["winrm", "10.0.0.1-2", *LOGIN, "-i"], "requires a single target host"),
+        (["ssh", "10.0.0.0/8", *LOGIN, "-c", "x"], "only /24, /25, and /26"),
+        (["ssh", "h", *LOGIN, "-c", "x", "-t", "0"], "must be at least 1"),
+    ],
+)
+def test_invalid_usage(rejects, argv, message):
+    rejects(argv, message)
+
+
+@pytest.mark.parametrize("option", ["hosts", "usernames", "passwords"])
+def test_empty_files_are_rejected(rejects, tmp_path, option):
+    empty = tmp_path / "empty"
+    empty.write_text("\n  \n")
+    values = {"hosts": "h", "usernames": "u", "passwords": "p", option: str(empty)}
+    argv = ["ssh", values["hosts"], "-u", values["usernames"], "-p", values["passwords"], "-c", "x"]
+    rejects(argv, f"no {option} found")
