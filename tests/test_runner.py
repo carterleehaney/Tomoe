@@ -11,7 +11,7 @@ from rich.console import Console
 from tomoe import runner
 from tomoe.display import ProgressView
 from tomoe.errors import ConnectionFailed
-from tomoe.models import Credential, Download, Execute
+from tomoe.models import Credential, Download, Execute, Options
 from tomoe.runner import Job, run_host, run_hosts
 
 COMMAND = Execute(command="whoami")
@@ -63,6 +63,14 @@ def test_unreachable_host_tries_no_credentials(fake, monkeypatch):
     result = one_host(Job(fake, credentials("good"), COMMAND), host="srv401")
     assert result.message == "Port 1 not reachable on srv401"
     assert fake.attempts == []
+
+
+def test_custom_port_is_the_one_checked(fake, monkeypatch):
+    checked = []
+    monkeypatch.setattr(runner, "check_port", lambda host, port: checked.append(port))
+    one_host(Job(fake, credentials("good"), COMMAND))
+    one_host(Job(fake, credentials("good"), COMMAND, Options(port=2222)))
+    assert checked == [1, 2222]
 
 
 def test_check_port_against_a_real_socket():

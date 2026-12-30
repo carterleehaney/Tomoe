@@ -12,7 +12,7 @@ from rich.console import Console
 
 from tomoe import shell
 from tomoe.errors import AuthenticationError, ConnectionFailed
-from tomoe.models import Credential, Execute
+from tomoe.models import Credential, Execute, Options
 from tomoe.protocols import winrm
 
 
@@ -149,7 +149,7 @@ def repl(host, monkeypatch, capsys):
             return item
 
         monkeypatch.setattr("builtins.input", read)
-        code = shell.run_interactive_shell("h", [Credential("admin", "pw")], Console(file=io.StringIO()))
+        code = shell.run_interactive_shell("h", [Credential("admin", "pw")], Options(), Console(file=io.StringIO()))
         return code, capsys.readouterr().out
 
     return run

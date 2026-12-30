@@ -55,6 +55,24 @@ def test_protocol_options(run):
     assert (options.shell, options.encrypt) == ("cmd", False)
 
 
+def test_ports_and_tls(run, tmp_path):
+    for argv, expected in (
+        (["smb"], 445),
+        (["ssh"], 22),
+        (["winrm"], 5985),
+        (["winrm", "--ssl"], 5986),
+        (["winrm", "--ssl", "--port", "443"], 443),
+        (["ssh", "--port", "2222"], 2222),
+    ):
+        job = run(argv[0], "h", *LOGIN, "-c", "x", *argv[1:])[1]
+        assert job.protocol.resolve_port(job.options) == expected
+        assert job.options.verify is True
+    ca = tmp_path / "ca.pem"
+    ca.touch()
+    assert run("winrm", "h", *LOGIN, "-c", "x", "--ssl", "--ca-cert", str(ca))[1].options.verify == str(ca)
+    assert run("winrm", "h", *LOGIN, "-c", "x", "--ssl", "--insecure")[1].options.verify is False
+
+
 def test_script_and_transfers(run, tmp_path):
     script = tmp_path / "s.ps1"
     script.write_text("x")
@@ -97,6 +115,10 @@ def test_output_directory(run, tmp_path):
         (["ssh", "h", *LOGIN, "--upload", "/no/such/file", "y"], "local source not found"),
         (["ssh", "h", *LOGIN, "--download", "y", "/no/such/dir/y"], "parent directory not found"),
         (["ssh", "h", *LOGIN, "-s", "/no/such/script"], "local script not found"),
+        (["ssh", "h", *LOGIN, "-c", "x", "--port", "65536"], "must be between 1 and 65535"),
+        (["winrm", "h", *LOGIN, "-c", "x", "--insecure"], "require --ssl"),
+        (["winrm", "h", *LOGIN, "-c", "x", "--ssl", "--ca-cert", "/no/such/ca"], "CA certificate not found"),
+        (["winrm", "h", *LOGIN, "-c", "x", "--ssl", "--ca-cert", "x", "--insecure"], "not allowed with"),
         (["winrm", "h", *LOGIN, "-i", "-c", "x"], "--interactive cannot be combined"),
         (["winrm", "10.0.0.1-2", *LOGIN, "-i"], "requires a single target host"),
         (["ssh", "10.0.0.0/8", *LOGIN, "-c", "x"], "only /24, /25, and /26"),

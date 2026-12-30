@@ -20,7 +20,7 @@ class FakeSession(Session):
     """
 
     name = "fake"
-    port = 1
+    default_port = 1
     root = ""
     windows = True
     accepted = "good"

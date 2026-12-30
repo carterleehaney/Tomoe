@@ -67,7 +67,7 @@ def _rejects_credential(exc: Exception) -> bool:
 
 class SMBSession(Session):
     name = "smb"
-    port = 445
+    default_port = 445
 
     def open(self) -> None:
         # A private cache keeps hosts and credentials apart; smbclient's default

@@ -39,7 +39,7 @@ class Session(ABC):
     """
 
     name: ClassVar[str]
-    port: ClassVar[int]
+    default_port: ClassVar[int]
 
     def __init__(
         self,
@@ -70,6 +70,15 @@ class Session(ABC):
         traceback: TracebackType | None,
     ) -> None:
         self.close()
+
+    @classmethod
+    def resolve_port(cls, options: Options) -> int:
+        """The port to use: ``--port`` if given, else the protocol's default."""
+        return options.port or cls.default_port
+
+    @property
+    def port(self) -> int:
+        return self.resolve_port(self.options)
 
     @property
     def target_os(self) -> str:

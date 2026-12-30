@@ -31,6 +31,9 @@ class Options:
     target_os: str = "windows"
     shell: str = "powershell"
     encrypt: bool = True
+    port: int | None = None  # None means the protocol's default
+    ssl: bool = False
+    verify: bool | str = True  # or the path of a CA bundle
 
 
 @dataclass(frozen=True)
