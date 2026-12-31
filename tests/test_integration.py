@@ -8,6 +8,11 @@
   TOMOE_IT_SUDO_PASSWORD        ssh only: login and sudo password of the login user
   TOMOE_IT_NOPASSWD_USER        ssh only: key auth user whose sudo needs no password
   TOMOE_IT_WINRM_CA             winrm only: PEM file that makes the HTTPS listener trusted
+  TOMOE_IT_HOST                 the server to test (default: 127.0.0.1)
+  TOMOE_IT_DOMAIN               NetBIOS name of the domain the user belongs to. The server
+                                needs a local user of the same name with another password:
+  TOMOE_IT_LOCAL_PASSWORD       that password
+  TOMOE_IT_DNS_DOMAIN           DNS name of the domain
   TOMOE_IT_SMB_EXEC             set to 0 for Samba, which cannot run commands
 
 A protocol that is listed but not configured fails instead of being skipped.
@@ -28,6 +33,8 @@ import pytest
 from helpers import snapshot
 
 PROTOCOLS = os.environ.get("TOMOE_IT_PROTOCOLS", "").split()
+HOST = os.environ.get("TOMOE_IT_HOST", "127.0.0.1")
+DOMAIN = os.environ.get("TOMOE_IT_DOMAIN")
 
 pytestmark = [
     pytest.mark.integration,
@@ -53,7 +60,7 @@ def forwarded(target_port):
         with suppress(OSError):
             while True:
                 client, _ = listener.accept()
-                server = socket.create_connection(("127.0.0.1", target_port))
+                server = socket.create_connection((HOST, target_port))
                 for pair in ((client, server), (server, client)):
                     threading.Thread(target=pump, args=pair, daemon=True).start()
 
@@ -95,7 +102,9 @@ def target(request):
     prefix = f"TOMOE_IT_{protocol.upper()}"
     password = os.environ.get(f"{prefix}_PASSWORD")
     windows = protocol != "ssh" or os.environ.get(f"{prefix}_OS", "windows") == "windows"
-    login = [protocol, "127.0.0.1", "-u", os.environ[f"{prefix}_USER"]]
+    login = [protocol, HOST, "-u", os.environ[f"{prefix}_USER"]]
+    if DOMAIN:
+        login += ["-d", DOMAIN]
     if not windows:
         login += ["--os", "linux"]
     temp = f"{'C:/Windows/Temp' if windows else '/tmp'}/tomoe_it_{uuid.uuid4().hex[:8]}"
@@ -155,12 +164,12 @@ def test_script_exit_code(executor, tmp_path):
 def test_several_hosts_with_output_files(executor, tmp_path):
     """One host works and one does not exist (192.0.2.0/24 is reserved for documentation)."""
     hosts = tmp_path / "hosts"
-    hosts.write_text("127.0.0.1\n192.0.2.1\n")
-    arguments = [str(hosts) if item == "127.0.0.1" else item for item in executor.auth]
+    hosts.write_text(f"{HOST}\n192.0.2.1\n")
+    arguments = [str(hosts) if item == HOST else item for item in executor.auth]
     output = tomoe(*arguments, "-c", "echo hello", "-o", tmp_path / "out", status=1)
     assert "1/2 hosts successful" in output
     (written,) = [path for path in (tmp_path / "out").rglob("*") if path.is_file()]
-    assert "127.0.0.1" in written.name
+    assert HOST in written.name
     assert "hello" in written.read_text(encoding="utf-8")
 
 
@@ -218,7 +227,7 @@ def test_sudo_without_a_password(target):
     user = os.environ.get("TOMOE_IT_NOPASSWD_USER")
     if target.name != "ssh" or user is None:
         pytest.skip("no passwordless sudo user configured")
-    assert "    root\n" in succeeds("ssh", "127.0.0.1", "-u", user, "--os", "linux", "--sudo", "-c", "id -un")
+    assert "    root\n" in succeeds("ssh", HOST, "-u", user, "--os", "linux", "--sudo", "-c", "id -un")
     # The usual login user must type a password, so sudo has to refuse right away.
     refusal = fails(*target.login, "--sudo", "-c", "id -un")
     assert re.search("password is required|authentication is required", refusal)
@@ -245,9 +254,35 @@ def test_smb_cmd_shell(executor, tmp_path):
     assert "Failed, exit code 5" in fails(*cmd, "-s", script, "-a=one two 5")
 
 
+def whoami(*auth):
+    """The remote (domain or machine, user), in lower case. No domain on Linux."""
+    output = succeeds(*auth, "-c", "whoami")
+    match = re.search(r"^  Output:\n    (?:(\S+)\\)?(\S+)$", output, re.MULTILINE)
+    assert match, output
+    return (match[1] or "").lower(), match[2].lower()
+
+
 def test_runs_as_the_login_user(executor):
-    output = succeeds(*executor.auth, "-c", "whoami")
-    assert re.search(rf"^    (\S+\\)?{executor.login[3]}$", output, re.MULTILINE | re.IGNORECASE), output
+    domain, user = whoami(*executor.auth)
+    assert user == executor.login[3]
+    assert not DOMAIN or domain == DOMAIN.lower()
+
+
+def test_domain_user_and_local_user_of_the_same_name(executor):
+    """The domain must reach the server: each password only fits one of the two."""
+    if not DOMAIN:
+        pytest.skip("no domain configured")
+    protocol, host, _, user = executor.login[:4]
+    domain_password, local_password = executor.password, os.environ["TOMOE_IT_LOCAL_PASSWORD"]
+    corp = (DOMAIN.lower(), user)
+    assert whoami(protocol, host, "-u", f"{DOMAIN}\\{user}", "-p", domain_password) == corp
+    assert whoami(protocol, host, "-u", f"{user}@{os.environ['TOMOE_IT_DNS_DOMAIN']}", "-p", domain_password) == corp
+
+    local = whoami(protocol, host, "-u", user, "-p", local_password)
+    assert local[0] != corp[0]
+    assert local[1] == user
+    assert "Invalid credentials." in fails(protocol, host, "-u", user, "-p", domain_password, "-c", "whoami")
+    assert "Invalid credentials." in fails(*executor.login, "-p", local_password, "-c", "whoami")
 
 
 def test_winrm_over_https(target, tmp_path):
@@ -309,9 +344,10 @@ def test_custom_port(target, tmp_path):
     """Reach the server through a forwarded port, as with an SSH tunnel."""
     source = tmp_path / "file.txt"
     source.write_text("content")
+    tunnel = ["127.0.0.1" if item == HOST else item for item in target.auth]
     with forwarded(DEFAULT_PORTS[target.name]) as port:
-        succeeds(*target.auth, "--port", port, "--upload", source, target.temp + ".txt")
-        output = fails(*target.auth, "--port", port, "--download", target.temp + "-missing", tmp_path / "x")
+        succeeds(*tunnel, "--port", port, "--upload", source, target.temp + ".txt")
+        output = fails(*tunnel, "--port", port, "--download", target.temp + "-missing", tmp_path / "x")
         assert "Remote path not found" in output
 
 

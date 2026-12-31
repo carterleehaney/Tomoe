@@ -149,16 +149,8 @@ jobs:
         run: |
           $ErrorActionPreference = "Stop"
           Enable-PSRemoting -Force -SkipNetworkProfileCheck
-          # HTTPS as well, with a self-signed certificate the tests can choose to trust.
-          $certificate = New-SelfSignedCertificate -Subject "CN=tomoe-it" -CertStoreLocation Cert:\LocalMachine\My `
-            -KeyUsage CertSign, DigitalSignature, KeyEncipherment `
-            -TextExtension "2.5.29.17={text}IPAddress=127.0.0.1", "2.5.29.19={critical}{text}CA=true"
-          Get-ChildItem WSMan:\localhost\Listener | Where-Object Keys -Contains "Transport=HTTPS" | Remove-Item -Recurse
-          New-Item WSMan:\localhost\Listener -Transport HTTPS -Address * -CertificateThumbPrint $certificate.Thumbprint -Force
           $pem = "$env:RUNNER_TEMP\winrm-ca.pem"
-          "-----BEGIN CERTIFICATE-----",
-            [Convert]::ToBase64String($certificate.RawData, "InsertLineBreaks"),
-            "-----END CERTIFICATE-----" | Set-Content $pem -Encoding ascii
+          tests\lab\https.ps1 -Address 127.0.0.1 | Set-Content $pem -Encoding ascii
           "TOMOE_IT_WINRM_CA=$pem" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
       - name: Start the SMB server
         if: matrix.protocol == 'smb'
@@ -184,10 +176,46 @@ jobs:
             Format-List TimeCreated, Message
           exit 0
 
+  # A hosted runner cannot join a domain, because that takes a restart. Virtual
+  # machines can, and they are a separate machine from the one running Tomoe.
+  domain:
+    name: domain (windows 2022 member server)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: "3.12"
+          activate-environment: true
+      - run: uv pip install -e . --group dev
+      - name: Create a domain controller and a member server
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends qemu-system-x86 qemu-utils dnsmasq-base genisoimage aria2
+          sudo env "PATH=$PATH" tests/lab/start.sh "$RUNNER_TEMP/lab"
+          cat "$RUNNER_TEMP/lab/lab.env" >> "$GITHUB_ENV"
+      - run: uv pip install pytest-xdist && pytest -m integration -rs -n 4 --durations=8
+        env:
+          TOMOE_IT_PROTOCOLS: ssh winrm smb
+      - name: Take screenshots of the servers
+        if: failure()
+        run: |
+          cd "$RUNNER_TEMP/lab" && sudo mkdir -p screens
+          for vm in vm10 vm11; do
+            echo "screendump $PWD/screens/$vm.png -f png" | sudo timeout 5 nc -U -q 2 $vm.monitor || true
+          done
+          sudo chmod -R a+rX screens
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: domain-screens
+          path: ${{ runner.temp }}/lab/screens
+
   # The one check to require in branch protection.
   tests-passed:
     if: always()
-    needs: [lint, unit, loopback-linux, loopback-windows]
+    needs: [lint, unit, loopback-linux, loopback-windows, domain]
     runs-on: ubuntu-latest
     steps:
       - run: ${{ !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
