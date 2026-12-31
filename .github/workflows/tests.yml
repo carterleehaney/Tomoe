@@ -1,0 +1,221 @@
+name: tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  lint:
+    name: lint, types, package
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: "3.12"
+          activate-environment: true
+      - run: uv pip install -e . --group dev
+      - run: ruff check --output-format=github .
+      - run: ruff format --check .
+      - run: mypy
+      - name: Build, then install the wheel into a clean environment
+        run: |
+          uv build
+          uv venv /tmp/clean
+          uv pip install --python /tmp/clean dist/*.whl
+          cd /tmp && clean/bin/tomoe --help && clean/bin/python -m tomoe ssh --help
+
+  unit:
+    name: unit (${{ matrix.os }}, py${{ matrix.python }}${{ matrix.resolution && ', oldest deps' }})
+    runs-on: ${{ matrix.os }}-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu]
+        python: ["3.10", "3.12", "3.14", "3.15"]
+        include:
+          - { os: windows, python: "3.10" }
+          - { os: windows, python: "3.15" }
+          - { os: macos, python: "3.12" }
+          - { os: ubuntu, python: "3.10", resolution: lowest-direct }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: ${{ matrix.python }}
+          activate-environment: true
+          cache-suffix: ${{ matrix.python }}-${{ matrix.resolution }}
+      - run: uv pip install -e . --group dev --resolution ${{ matrix.resolution || 'highest' }}
+      - run: pytest
+
+  # Real servers on the runner itself. Samba cannot run commands, so SMB
+  # execution is only covered by the Windows job.
+  loopback-linux:
+    name: loopback (ubuntu, ssh + samba)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: "3.12"
+          activate-environment: true
+      - run: uv pip install -e . --group dev
+      - name: Start sshd and Samba
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends openssh-server samba
+          mkdir -p -m 700 ~/.ssh
+          ssh-keygen -q -t ed25519 -N "" -f ~/.ssh/id_ed25519
+          cat ~/.ssh/id_ed25519.pub >> ~/.ssh/authorized_keys
+          chmod 600 ~/.ssh/authorized_keys
+          echo 'PasswordAuthentication yes' | sudo tee /etc/ssh/sshd_config.d/00-tomoe.conf
+          sudo systemctl restart ssh
+          # Hosted runners have passwordless sudo, so test with a user that must type one.
+          sudo useradd -m -s /bin/bash -G sudo tomoeit
+          echo 'tomoeit:tomoe-it' | sudo chpasswd
+          sudo install -d -o tomoeit -m 700 ~tomoeit/.ssh
+          sudo install -o tomoeit -m 600 ~/.ssh/id_ed25519.pub ~tomoeit/.ssh/authorized_keys
+          sudo mkdir -p /srv/c/Windows/Temp
+          sudo tee /etc/samba/smb.conf <<'EOF'
+          [global]
+          server role = standalone server
+          [C$]
+          path = /srv/c
+          read only = no
+          force user = root
+          EOF
+          printf 'tomoe-it\ntomoe-it\n' | sudo smbpasswd -s -a "$USER"
+          sudo systemctl restart smbd
+          echo "TOMOE_IT_SSH_USER=tomoeit" >> "$GITHUB_ENV"
+          echo "TOMOE_IT_NOPASSWD_USER=$USER" >> "$GITHUB_ENV"
+          echo "TOMOE_IT_SMB_USER=$USER" >> "$GITHUB_ENV"
+      - run: pytest -m integration -rs
+        env:
+          TOMOE_IT_PROTOCOLS: ssh smb
+          TOMOE_IT_SSH_OS: linux
+          TOMOE_IT_SUDO_PASSWORD: tomoe-it
+          TOMOE_IT_SMB_PASSWORD: tomoe-it
+          TOMOE_IT_SMB_EXEC: "0"
+
+  loopback-windows:
+    name: loopback (windows ${{ matrix.windows }}, ${{ matrix.protocol }})
+    runs-on: windows-${{ matrix.windows }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        windows: [2022, 2025]
+        protocol: [ssh, winrm, smb]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: "3.12"
+          activate-environment: true
+      - run: uv pip install -e . --group dev
+      - name: Create a throwaway administrator
+        shell: powershell
+        run: |
+          $ErrorActionPreference = "Stop"
+          # New-LocalUser, because 'net user' prompts for passwords over 14 characters.
+          $password = "Tomoe-IT-Pw9!"
+          New-LocalUser -Name tomoeit -Password (ConvertTo-SecureString $password -AsPlainText -Force) | Out-Null
+          Add-LocalGroupMember -Group Administrators -Member tomoeit
+          # Give local accounts full rights over the network (UAC remote restrictions).
+          Set-ItemProperty HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System LocalAccountTokenFilterPolicy 1 -Type DWord
+          $prefix = "TOMOE_IT_$("${{ matrix.protocol }}".ToUpper())"
+          "${prefix}_USER=tomoeit", "${prefix}_PASSWORD=$password" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+      - name: Start OpenSSH Server
+        if: matrix.protocol == 'ssh'
+        shell: powershell
+        run: |
+          Add-WindowsCapability -Online -Name OpenSSH.Server~~~~0.0.1.0
+          Start-Service sshd
+      - name: Enable PowerShell Remoting
+        if: matrix.protocol == 'winrm'
+        shell: powershell
+        run: |
+          $ErrorActionPreference = "Stop"
+          Enable-PSRemoting -Force -SkipNetworkProfileCheck
+          $pem = "$env:RUNNER_TEMP\winrm-ca.pem"
+          tests\lab\https.ps1 -Address 127.0.0.1 | Set-Content $pem -Encoding ascii
+          "TOMOE_IT_WINRM_CA=$pem" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+      - name: Start the SMB server
+        if: matrix.protocol == 'smb'
+        shell: powershell
+        run: Start-Service LanmanServer
+      - run: pytest -m integration -rs
+        env:
+          TOMOE_IT_PROTOCOLS: ${{ matrix.protocol }}
+      - name: Show the server's side of a failure
+        if: failure()
+        shell: powershell
+        run: |
+          $since = (Get-Date).AddMinutes(-15)
+          $logs = "System", "OpenSSH/Operational", "Microsoft-Windows-WinRM/Operational",
+            "Microsoft-Windows-SMBServer/Security", "Microsoft-Windows-SMBServer/Operational"
+          foreach ($log in $logs) {
+            "=== $log"
+            Get-WinEvent -FilterHashtable @{ LogName = $log; Level = 1, 2, 3; StartTime = $since } -MaxEvents 20 -ErrorAction SilentlyContinue |
+              Format-List TimeCreated, Id, Message
+          }
+          "=== Failed logons"
+          Get-WinEvent -FilterHashtable @{ LogName = "Security"; Id = 4625; StartTime = $since } -MaxEvents 10 -ErrorAction SilentlyContinue |
+            Format-List TimeCreated, Message
+          exit 0
+
+  # A hosted runner cannot join a domain, because that takes a restart. Virtual
+  # machines can, and they are a separate machine from the one running Tomoe.
+  domain:
+    name: domain (windows 2022 member server)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: "3.12"
+          activate-environment: true
+      - run: uv pip install -e . --group dev
+      - name: Create a domain controller and a member server
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends qemu-system-x86 qemu-utils dnsmasq-base genisoimage aria2
+          sudo env "PATH=$PATH" tests/lab/start.sh "$RUNNER_TEMP/lab"
+          cat "$RUNNER_TEMP/lab/lab.env" >> "$GITHUB_ENV"
+      - run: uv pip install pytest-xdist && pytest -m integration -rs -n 4 --durations=8
+        env:
+          TOMOE_IT_PROTOCOLS: ssh winrm smb
+      - name: Take screenshots of the servers
+        if: failure()
+        run: |
+          cd "$RUNNER_TEMP/lab" && sudo mkdir -p screens
+          for vm in vm10 vm11; do
+            echo "screendump $PWD/screens/$vm.png -f png" | sudo timeout 5 nc -U -q 2 $vm.monitor || true
+          done
+          sudo chmod -R a+rX screens
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: domain-screens
+          path: ${{ runner.temp }}/lab/screens
+
+  # The one check to require in branch protection.
+  tests-passed:
+    if: always()
+    needs: [lint, unit, loopback-linux, loopback-windows, domain]
+    runs-on: ubuntu-latest
+    steps:
+      - run: ${{ !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
